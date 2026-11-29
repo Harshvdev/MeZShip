@@ -22,6 +22,15 @@ import type { ReportReason } from "@/lib/protocol";
 import { getApiUrl } from "@/lib/api";
 import { Radio, AlertTriangle, Play } from "lucide-react";
 
+const RADIUS_STORAGE_KEY = "mezship_match_radius_meters";
+const DEFAULT_RADIUS_METERS = 5000;
+
+function clampRadiusMeters(meters: number): number {
+  if (!Number.isFinite(meters)) return DEFAULT_RADIUS_METERS;
+  const km = Math.min(50, Math.max(1, Math.round(meters / 1000)));
+  return km * 1000;
+}
+
 export function HomeView() {
   const router = useRouter();
   const { user, profile, token, loading: authLoading, updateDisplayName, signOut } = useAuth();
@@ -35,7 +44,7 @@ export function HomeView() {
     retry: retryGeo,
   } = useGeolocation();
 
-  const [matchingRadius, setMatchingRadius] = useState<number>(5000); // 5km default
+  const [matchingRadius, setMatchingRadius] = useState<number>(DEFAULT_RADIUS_METERS);
   const [isInWorkspace, setIsInWorkspace] = useState(false);
   const [isBanned, setIsBanned] = useState(false);
   const [banReason, setBanReason] = useState<string | null>(null);
@@ -169,8 +178,49 @@ export function HomeView() {
     leave();
   }, [leave]);
 
-  const handleRadiusChange = useCallback((km: number) => {
-    setMatchingRadius(km * 1000);
+  const handleRadiusMetersChange = useCallback((meters: number) => {
+    const clamped = clampRadiusMeters(meters);
+    setMatchingRadius(clamped);
+    try {
+      window.localStorage.setItem(RADIUS_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const handleRadiusChange = useCallback(
+    (km: number) => {
+      handleRadiusMetersChange(km * 1000);
+    },
+    [handleRadiusMetersChange]
+  );
+
+  // Restore saved match radius and sync across tabs
+  useEffect(() => {
+    const readSavedRadius = () => {
+      try {
+        const raw = window.localStorage.getItem(RADIUS_STORAGE_KEY);
+        if (raw !== null) {
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed) && parsed > 0) {
+            setMatchingRadius(clampRadiusMeters(parsed));
+          }
+        }
+      } catch {
+        // Ignore storage access errors
+      }
+    };
+
+    readSavedRadius();
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === RADIUS_STORAGE_KEY || event.key === null) {
+        readSavedRadius();
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
   const isMatched = chatState === "MATCHED";
@@ -410,7 +460,7 @@ export function HomeView() {
         loading={geoLoading}
         permissionDenied={permissionDenied}
         radiusMeters={matchingRadius}
-        onRadiusChange={setMatchingRadius}
+        onRadiusChange={handleRadiusMetersChange}
         onRetry={retryGeo}
       />
 
