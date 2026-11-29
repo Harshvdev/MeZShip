@@ -50,7 +50,7 @@ export function LocationModal({
   const hasCoordinates = lat !== null && lng !== null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/80 backdrop-blur-md animate-fade-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim backdrop-blur-md animate-fade-in">
       <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-surface border border-line-bright shadow-2xl overflow-hidden animate-slide-up">
         {/* Header */}
         <div className="flex items-center justify-between p-4 bg-surface-raised border-b border-line shrink-0">
@@ -120,7 +120,7 @@ export function LocationModal({
                     onClick={() => onRadiusChange(p.value)}
                     className={`px-2.5 py-1 rounded-md font-mono text-xs font-medium border transition-all ${
                       isSelected
-                        ? "bg-signal text-ink border-signal font-bold shadow-sm"
+                        ? "bg-signal text-on-signal border-signal font-bold shadow-sm"
                         : "bg-surface hover:bg-surface-raised border-line text-ash hover:text-paper"
                     }`}
                   >
@@ -181,7 +181,7 @@ export function LocationModal({
                 <button
                   type="button"
                   onClick={onRetry}
-                  className="w-full py-2 px-3 rounded-lg bg-alert text-ink font-display font-bold text-xs hover:bg-alert/90 transition-colors flex items-center justify-center gap-1.5"
+                  className="w-full py-2 px-3 rounded-lg bg-alert text-on-alert font-display font-bold text-xs hover:bg-alert/90 transition-colors flex items-center justify-center gap-1.5"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Retry Location Fix</span>

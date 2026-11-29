@@ -9,6 +9,7 @@ interface ConfirmButtonProps {
   confirmIcon?: ReactNode;
   onAction: () => void;
   variant: "skip" | "leave";
+  styleVariant?: "solid" | "outline";
   size?: "normal" | "compact";
   className?: string;
   title?: string;
@@ -24,6 +25,7 @@ export function ConfirmButton({
   confirmIcon,
   onAction,
   variant,
+  styleVariant = "solid",
   size = "normal",
   className = "",
   title,
@@ -88,11 +90,14 @@ export function ConfirmButton({
   let variantClasses = "";
   if (variant === "skip") {
     if (isConfirming) {
-      // Confirming Skip: Alert/Amber warning color with black text
+      // Confirming Skip: Alert warning color with high-contrast text
       variantClasses =
-        "bg-alert hover:bg-amber-400 text-ink border border-alert/50 shadow-md shadow-alert/25 font-bold animate-fade-in";
+        "bg-alert hover:bg-alert/90 text-on-alert border border-alert/50 shadow-md shadow-alert/25 font-bold animate-fade-in";
+    } else if (styleVariant === "outline") {
+      variantClasses =
+        "bg-surface hover:bg-surface-raised border border-line-bright text-paper font-semibold shadow-xs";
     } else {
-      // Normal Skip: Push-to-talk signal green button
+      // Normal Skip: Push-to-talk signal button
       variantClasses = "btn-ptt font-bold shadow-sm";
     }
   } else {
@@ -102,9 +107,9 @@ export function ConfirmButton({
       variantClasses =
         "bg-red-600 hover:bg-red-500 border border-red-500 text-white font-semibold shadow-md shadow-red-600/30 animate-fade-in";
     } else {
-      // Normal Leave: Subtle dark surface button
+      // Normal Leave: Clean outline surface button
       variantClasses =
-        "bg-surface hover:bg-surface-raised border border-line hover:border-line-bright text-ash hover:text-paper font-semibold";
+        "bg-surface hover:bg-surface-raised border border-line-bright text-paper font-semibold shadow-xs";
     }
   }
 
@@ -131,7 +136,7 @@ export function ConfirmButton({
         <div className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-black/30 overflow-hidden pointer-events-none">
           <div
             className={`h-full origin-left animate-countdown-bar ${
-              variant === "leave" ? "bg-white" : "bg-ink"
+              variant === "leave" ? "bg-white" : "bg-on-alert"
             }`}
             style={{ animationDuration: `${durationMs}ms` }}
           />

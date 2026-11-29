@@ -1,5 +1,9 @@
 import type { Config } from "tailwindcss";
 
+function withAlpha(cssVar: string) {
+  return `color-mix(in srgb, var(${cssVar}) calc(<alpha-value> * 100%), transparent)`;
+}
+
 const config: Config = {
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
@@ -9,22 +13,28 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: "#0A0F0D",
-        surface: "#121815",
-        "surface-raised": "#17201B",
+        ink: withAlpha("--ink"),
+        surface: withAlpha("--surface"),
+        "surface-raised": withAlpha("--surface-raised"),
         signal: {
-          DEFAULT: "#3ECF8E",
-          dim: "#1E4A38",
-          glow: "rgba(62, 207, 142, 0.15)",
+          DEFAULT: withAlpha("--signal"),
+          dim: withAlpha("--signal-dim"),
+          glow: "var(--signal-glow)",
         },
+        "on-signal": withAlpha("--on-signal"),
+        "bubble-self": withAlpha("--bubble-self"),
+        "bubble-self-text": withAlpha("--bubble-self-text"),
+        "bubble-partner": withAlpha("--bubble-partner"),
         alert: {
-          DEFAULT: "#FFB238",
-          dim: "rgba(255, 178, 56, 0.15)",
+          DEFAULT: withAlpha("--alert"),
+          dim: "var(--alert-dim)",
         },
-        ash: "#7C8A83",
-        paper: "#E9F2EC",
-        line: "rgba(233, 242, 236, 0.08)",
-        "line-bright": "rgba(233, 242, 236, 0.16)",
+        "on-alert": withAlpha("--on-alert"),
+        ash: withAlpha("--ash"),
+        paper: withAlpha("--paper"),
+        scrim: "var(--scrim)",
+        line: withAlpha("--line"),
+        "line-bright": withAlpha("--line-bright"),
       },
       fontFamily: {
         display: ["'Space Grotesk'", "sans-serif"],

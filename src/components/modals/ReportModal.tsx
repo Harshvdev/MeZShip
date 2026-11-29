@@ -46,7 +46,7 @@ export function ReportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/80 backdrop-blur-md animate-fade-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim backdrop-blur-md animate-fade-in">
       <div className="w-full max-w-md rounded-2xl bg-surface border border-line-bright p-5 shadow-2xl animate-slide-up">
         <div className="flex items-center justify-between pb-3 border-b border-line">
           <div className="flex items-center gap-2 text-alert">
@@ -131,7 +131,7 @@ export function ReportModal({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-4 py-1.5 rounded-lg bg-alert hover:bg-alert/90 text-ink font-display font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
+              className="px-4 py-1.5 rounded-lg bg-alert hover:bg-alert/90 text-on-alert font-display font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
             >
               {isSubmitting ? "Transmitting..." : "Submit Incident"}
             </button>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, memo } from "react";
-import { SmilePlus, Reply } from "lucide-react";
+import { SmilePlus, Reply, CheckCheck } from "lucide-react";
 import type { ChatMessage } from "@/hooks/useChatSocket";
 import { ALLOWED_REACTION_EMOJIS } from "@/lib/protocol";
 
@@ -46,9 +46,8 @@ export const MessageBubble = memo(function MessageBubble({
 
   const { isSelf, text, timestamp, status, reactions, replyTo } = message;
   const timeString = new Date(timestamp).toLocaleTimeString([], {
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
-    second: "2-digit",
   });
 
   // Calculate dynamic placement (flip below bubble if close to top edge of scroll parent)
@@ -187,7 +186,7 @@ export const MessageBubble = memo(function MessageBubble({
           <div
             className={`p-1.5 rounded-full border shadow-md transition-all ${
               isPastThreshold
-                ? "bg-signal text-ink border-signal shadow-signal/30 ring-2 ring-signal/40"
+                ? "bg-signal text-on-signal border-signal shadow-signal/30 ring-2 ring-signal/40"
                 : "bg-surface-raised text-signal border-line-bright"
             }`}
           >
@@ -206,10 +205,10 @@ export const MessageBubble = memo(function MessageBubble({
       >
         {/* Message Bubble Body */}
         <div
-          className={`max-w-[85%] sm:max-w-[75%] min-w-0 px-3.5 py-2 rounded-xl text-sm leading-relaxed [overflow-wrap:anywhere] [word-break:break-word] break-words font-body select-text ${
+          className={`max-w-[85%] sm:max-w-[75%] min-w-0 px-3.5 py-2 rounded-2xl text-sm leading-relaxed [overflow-wrap:anywhere] [word-break:break-word] break-words font-body select-text ${
             isSelf
-              ? "bg-signal text-ink font-medium rounded-br-xs shadow-sm"
-              : "bg-surface-raised text-paper border border-line rounded-bl-xs shadow-sm"
+              ? "bg-bubble-self text-bubble-self-text font-medium rounded-br-sm shadow-xs"
+              : "bg-bubble-partner text-paper border border-line rounded-bl-sm shadow-xs"
           }`}
         >
           {/* Quoted Replied Message Block */}
@@ -219,7 +218,7 @@ export const MessageBubble = memo(function MessageBubble({
               onClick={() => onScrollToMessage?.(replyTo.id)}
               className={`w-full min-w-0 text-left mb-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors flex flex-col gap-0.5 cursor-pointer select-none group/quote overflow-hidden ${
                 isSelf
-                  ? "bg-black/15 hover:bg-black/25 text-ink border-l-2 border-ink/70"
+                  ? "bg-signal/12 hover:bg-signal/20 text-bubble-self-text border-l-2 border-signal"
                   : "bg-surface/90 hover:bg-surface text-paper border-l-2 border-signal"
               }`}
               title="Jump to quoted message"
@@ -335,17 +334,16 @@ export const MessageBubble = memo(function MessageBubble({
       )}
 
       {/* Timestamp & Delivery State Badge */}
-      <div className="flex items-center gap-1.5 font-mono text-[10px] text-ash/80 mt-1 px-1 tracking-tight">
-        <span>{timeString}</span>
+      <div className="flex items-center gap-1 font-mono text-[10px] text-ash/85 mt-1 px-1 tracking-tight">
+        <span suppressHydrationWarning>{timeString}</span>
         {isSelf && (
           <>
-            <span className="opacity-40">·</span>
             {status === "sending" ? (
-              <span className="text-signal/90 animate-pulse font-semibold">Sending...</span>
+              <span className="text-signal animate-pulse font-semibold ml-0.5">Sending...</span>
             ) : status === "failed" ? (
-              <span className="text-alert font-semibold">Failed</span>
+              <span className="text-alert font-semibold ml-0.5">Failed</span>
             ) : (
-              <span className="text-ash/70">Sent</span>
+              <CheckCheck className="w-3.5 h-3.5 text-signal inline shrink-0" aria-label="Sent" />
             )}
           </>
         )}

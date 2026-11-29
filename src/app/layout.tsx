@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "@/styles/globals.css";
+import { ThemeSync } from "@/components/common/ThemeSync";
 
 export const metadata: Metadata = {
   title: "MeZShip — Anonymous Proximity Chat",
@@ -26,8 +27,10 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   interactiveWidget: "resizes-content",
-  themeColor: "#0A0F0D",
+  themeColor: "#F7FAF8",
 };
+
+const COLOR_SCHEME_INIT_SCRIPT = `try{var m=document.querySelector('meta[name="color-scheme"]');var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark"||s==="light dark"){m.content=s;var t=document.querySelector('meta[name="theme-color"]');if(t){var d=s==="dark"||(s==="light dark"&&window.matchMedia("(prefers-color-scheme: dark)").matches);t.content=d?"#0A0F0D":"#F7FAF8";}}}catch(e){}`;
 
 export default function RootLayout({
   children,
@@ -35,8 +38,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark h-full" suppressHydrationWarning>
+    <html lang="en" className="h-full" suppressHydrationWarning>
       <head>
+        <meta name="color-scheme" content="light" />
+        <script dangerouslySetInnerHTML={{ __html: COLOR_SCHEME_INIT_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
@@ -48,6 +53,7 @@ export default function RootLayout({
         className="antialiased h-full w-full overflow-hidden flex flex-col bg-ink text-paper font-body selection:bg-signal/20 selection:text-signal"
         suppressHydrationWarning
       >
+        <ThemeSync />
         {children}
       </body>
     </html>

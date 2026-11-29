@@ -189,23 +189,23 @@ export function RadarDial({
           <defs>
             {/* Radar Sweep Gradients */}
             <linearGradient id="sweepIdle" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#3ECF8E" stopOpacity="0.3" />
-              <stop offset="60%" stopColor="#3ECF8E" stopOpacity="0.05" />
-              <stop offset="100%" stopColor="#3ECF8E" stopOpacity="0" />
+              <stop offset="0%" stopColor="var(--signal)" stopOpacity="0.3" />
+              <stop offset="60%" stopColor="var(--signal)" stopOpacity="0.05" />
+              <stop offset="100%" stopColor="var(--signal)" stopOpacity="0" />
             </linearGradient>
             <linearGradient id="sweepActive" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#3ECF8E" stopOpacity="0.65" />
-              <stop offset="40%" stopColor="#3ECF8E" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="#3ECF8E" stopOpacity="0" />
+              <stop offset="0%" stopColor="var(--signal)" stopOpacity="0.65" />
+              <stop offset="40%" stopColor="var(--signal)" stopOpacity="0.2" />
+              <stop offset="100%" stopColor="var(--signal)" stopOpacity="0" />
             </linearGradient>
             <radialGradient id="signalDisc" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#3ECF8E" stopOpacity="0.16" />
-              <stop offset="85%" stopColor="#3ECF8E" stopOpacity="0.08" />
-              <stop offset="100%" stopColor="#3ECF8E" stopOpacity="0.03" />
+              <stop offset="0%" stopColor="var(--signal)" stopOpacity="0.16" />
+              <stop offset="85%" stopColor="var(--signal)" stopOpacity="0.08" />
+              <stop offset="100%" stopColor="var(--signal)" stopOpacity="0.03" />
             </radialGradient>
             <radialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#3ECF8E" stopOpacity="0.8" />
-              <stop offset="100%" stopColor="#3ECF8E" stopOpacity="0" />
+              <stop offset="0%" stopColor="var(--signal)" stopOpacity="0.8" />
+              <stop offset="100%" stopColor="var(--signal)" stopOpacity="0" />
             </radialGradient>
           </defs>
 
@@ -215,7 +215,7 @@ export function RadarDial({
             cy="180"
             r="168"
             fill="none"
-            stroke="rgba(233, 242, 236, 0.05)"
+            stroke="var(--radar-ring-outer)"
             strokeWidth="1"
           />
 
@@ -225,7 +225,7 @@ export function RadarDial({
             y1="12"
             x2="180"
             y2="348"
-            stroke="rgba(233, 242, 236, 0.06)"
+            stroke="var(--radar-axis)"
             strokeWidth="1"
             strokeDasharray="2 4"
           />
@@ -234,7 +234,7 @@ export function RadarDial({
             y1="180"
             x2="348"
             y2="180"
-            stroke="rgba(233, 242, 236, 0.06)"
+            stroke="var(--radar-axis)"
             strokeWidth="1"
             strokeDasharray="2 4"
           />
@@ -244,7 +244,7 @@ export function RadarDial({
             x="180"
             y="24"
             textAnchor="middle"
-            fill="#7C8A83"
+            fill="var(--ash)"
             className="font-mono text-[9px] font-semibold select-none"
           >
             000°
@@ -253,7 +253,7 @@ export function RadarDial({
             x="344"
             y="183"
             textAnchor="end"
-            fill="#7C8A83"
+            fill="var(--ash)"
             className="font-mono text-[9px] font-semibold select-none"
           >
             090°
@@ -262,7 +262,7 @@ export function RadarDial({
             x="180"
             y="344"
             textAnchor="middle"
-            fill="#7C8A83"
+            fill="var(--ash)"
             className="font-mono text-[9px] font-semibold select-none"
           >
             180°
@@ -271,7 +271,7 @@ export function RadarDial({
             x="16"
             y="183"
             textAnchor="start"
-            fill="#7C8A83"
+            fill="var(--ash)"
             className="font-mono text-[9px] font-semibold select-none"
           >
             270°
@@ -285,7 +285,7 @@ export function RadarDial({
                 cy="180"
                 r={ring.px}
                 fill="none"
-                stroke="#1E4A38"
+                stroke="var(--signal-dim)"
                 strokeWidth="1"
                 strokeDasharray={ring.km === 50 ? "none" : "3 3"}
               />
@@ -293,7 +293,7 @@ export function RadarDial({
               <text
                 x={180 + ring.px * Math.cos((-45 * Math.PI) / 180) + 3}
                 y={180 + ring.px * Math.sin((-45 * Math.PI) / 180) - 3}
-                fill="#7C8A83"
+                fill="var(--ash)"
                 className="font-mono text-[9px] font-medium select-none pointer-events-none"
               >
                 {ring.km}km
@@ -307,7 +307,7 @@ export function RadarDial({
             cy="180"
             r={activePxRadius}
             fill="url(#signalDisc)"
-            stroke="#3ECF8E"
+            stroke="var(--signal)"
             strokeWidth="1.75"
             className="transition-[r] duration-75 ease-out"
           />
@@ -342,7 +342,7 @@ export function RadarDial({
               y1="180"
               x2="180"
               y2="28"
-              stroke="#3ECF8E"
+              stroke="var(--signal)"
               strokeWidth={isSearching ? "2" : "1.2"}
               strokeOpacity={isSearching ? "0.9" : "0.5"}
               strokeDasharray={isSearching ? "none" : "2 2"}
@@ -362,8 +362,8 @@ export function RadarDial({
               cx="180"
               cy="180"
               r="4.5"
-              fill="#3ECF8E"
-              stroke="#0A0F0D"
+              fill="var(--signal)"
+              stroke="var(--ink)"
               strokeWidth="1.5"
             />
           </g>
@@ -377,22 +377,22 @@ export function RadarDial({
               {/* Pulsing ring around handle on hover / drag */}
               <circle
                 r="16"
-                fill="rgba(62, 207, 142, 0.15)"
-                stroke="#3ECF8E"
+                fill="var(--signal-glow)"
+                stroke="var(--signal)"
                 strokeWidth="1"
                 strokeDasharray="2 2"
               />
               <circle
                 r="6"
-                fill="#3ECF8E"
-                stroke="#0A0F0D"
+                fill="var(--signal)"
+                stroke="var(--ink)"
                 strokeWidth="2"
                 className="drop-shadow-md transition-transform duration-100 group-hover:scale-125"
               />
             </g>
           )}
 
-          {/* Matched Partner Blip (Alert Color #FFB238) */}
+          {/* Matched Partner Blip (Alert Color) */}
           {isMatched && (
             <g
               transform="translate(235, 135)"
@@ -401,20 +401,20 @@ export function RadarDial({
               <circle
                 r="18"
                 fill="none"
-                stroke="#FFB238"
+                stroke="var(--alert)"
                 strokeWidth="1.5"
                 className="animate-alert-blip"
               />
               <circle
                 r="5"
-                fill="#FFB238"
-                stroke="#0A0F0D"
+                fill="var(--alert)"
+                stroke="var(--ink)"
                 strokeWidth="1.5"
               />
               <text
                 x="10"
                 y="-6"
-                fill="#FFB238"
+                fill="var(--alert)"
                 className="font-mono text-[10px] font-bold"
               >
                 {formatDistance(partnerDistanceMeters, hasPreciseDistance)}
@@ -426,7 +426,7 @@ export function RadarDial({
         {/* Floating Mono Drag Tooltip Following Ring */}
         {isDragging && !isSearching && (
           <div
-            className="absolute pointer-events-none font-mono text-xs font-bold text-ink bg-signal px-2.5 py-0.5 rounded shadow-lg transition-transform"
+            className="absolute pointer-events-none font-mono text-xs font-bold text-on-signal bg-signal px-2.5 py-0.5 rounded shadow-lg transition-transform"
             style={{
               left: `${(handleX / 360) * 100}%`,
               top: `${(handleY / 360) * 100}%`,

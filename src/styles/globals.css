@@ -3,19 +3,255 @@
 @tailwind utilities;
 
 :root {
-  --ink: #0A0F0D;
-  --surface: #121815;
-  --surface-raised: #17201B;
-  --signal: #3ECF8E;
-  --signal-dim: #1E4A38;
-  --alert: #FFB238;
-  --ash: #7C8A83;
-  --paper: #E9F2EC;
-  --line: rgba(233, 242, 236, 0.08);
-  --line-bright: rgba(233, 242, 236, 0.16);
+  /* Light palette (default theme) */
+  --ink-light: #F7FAF8;
+  --surface-light: #FFFFFF;
+  --surface-raised-light: #EEF3F0;
+  --signal-light: #0E8552;
+  --signal-hover-light: #0B6F44;
+  --signal-dim-light: #BEE7D2;
+  --signal-glow-light: rgba(14, 133, 82, 0.12);
+  --signal-shadow-light: rgba(14, 133, 82, 0.24);
+  --on-signal-light: #FFFFFF;
+  --bubble-self-light: #DCF5E7;
+  --bubble-self-text-light: #0F1D17;
+  --bubble-partner-light: #EEF2F0;
+  --alert-light: #C2410C;
+  --alert-dim-light: rgba(194, 65, 12, 0.1);
+  --on-alert-light: #FFFFFF;
+  --ash-light: #52635B;
+  --paper-light: #0F1D17;
+  --line-light: rgba(15, 29, 23, 0.09);
+  --line-bright-light: rgba(15, 29, 23, 0.18);
+  --scrim-light: rgba(15, 29, 23, 0.4);
+  --card-shadow-light: 0 4px 24px -4px rgba(15, 29, 23, 0.06), 0 1px 3px rgba(15, 29, 23, 0.04);
+  --card-wash-light: linear-gradient(180deg, rgba(14, 133, 82, 0.08) 0%, rgba(14, 133, 82, 0.02) 45%, transparent 75%);
+  --cert-bg-light: rgba(255, 255, 255, 0.96);
+  --cert-border-light: rgba(15, 29, 23, 0.09);
+  --cert-highlight-light: rgba(255, 255, 255, 0.9);
+  --radar-ring-outer-light: rgba(14, 133, 82, 0.16);
+  --radar-axis-light: rgba(15, 29, 23, 0.1);
+  --bg-grad-1-light: rgba(14, 133, 82, 0.09);
+  --bg-grad-2-light: rgba(167, 227, 198, 0.36);
+  --scrollbar-track-light: #EEF3F0;
+  --scrollbar-thumb-light: #9ACDB4;
+  --slider-track-light: #DCE5E0;
+
+  /* Dark palette */
+  --ink-dark: #0A0F0D;
+  --surface-dark: #121815;
+  --surface-raised-dark: #17201B;
+  --signal-dark: #3ECF8E;
+  --signal-hover-dark: #4EE29F;
+  --signal-dim-dark: #1E4A38;
+  --signal-glow-dark: rgba(62, 207, 142, 0.15);
+  --signal-shadow-dark: rgba(62, 207, 142, 0.35);
+  --on-signal-dark: #0A0F0D;
+  --bubble-self-dark: #163A2A;
+  --bubble-self-text-dark: #E9F2EC;
+  --bubble-partner-dark: #17201B;
+  --alert-dark: #FFB238;
+  --alert-dim-dark: rgba(255, 178, 56, 0.15);
+  --on-alert-dark: #0A0F0D;
+  --ash-dark: #7C8A83;
+  --paper-dark: #E9F2EC;
+  --line-dark: rgba(233, 242, 236, 0.08);
+  --line-bright-dark: rgba(233, 242, 236, 0.16);
+  --scrim-dark: rgba(10, 15, 13, 0.8);
+  --card-shadow-dark: 0 10px 30px -6px rgba(0, 0, 0, 0.45);
+  --card-wash-dark: linear-gradient(180deg, rgba(62, 207, 142, 0.08) 0%, rgba(62, 207, 142, 0.02) 45%, transparent 75%);
+  --cert-bg-dark: rgba(18, 24, 21, 0.9);
+  --cert-border-dark: rgba(233, 242, 236, 0.1);
+  --cert-highlight-dark: rgba(255, 255, 255, 0.03);
+  --radar-ring-outer-dark: rgba(233, 242, 236, 0.06);
+  --radar-axis-dark: rgba(233, 242, 236, 0.06);
+  --bg-grad-1-dark: rgba(62, 207, 142, 0.05);
+  --bg-grad-2-dark: rgba(30, 74, 56, 0.08);
+  --scrollbar-track-dark: #121815;
+  --scrollbar-thumb-dark: #1E4A38;
+  --slider-track-dark: #223029;
+
+  /* Semantic tokens (light fallback for browsers without light-dark()) */
+  --ink: var(--ink-light);
+  --surface: var(--surface-light);
+  --surface-raised: var(--surface-raised-light);
+  --signal: var(--signal-light);
+  --signal-hover: var(--signal-hover-light);
+  --signal-dim: var(--signal-dim-light);
+  --signal-glow: var(--signal-glow-light);
+  --signal-shadow: var(--signal-shadow-light);
+  --on-signal: var(--on-signal-light);
+  --bubble-self: var(--bubble-self-light);
+  --bubble-self-text: var(--bubble-self-text-light);
+  --bubble-partner: var(--bubble-partner-light);
+  --alert: var(--alert-light);
+  --alert-dim: var(--alert-dim-light);
+  --on-alert: var(--on-alert-light);
+  --ash: var(--ash-light);
+  --paper: var(--paper-light);
+  --line: var(--line-light);
+  --line-bright: var(--line-bright-light);
+  --scrim: var(--scrim-light);
+  --card-shadow: var(--card-shadow-light);
+  --card-wash: var(--card-wash-light);
+  --cert-bg: var(--cert-bg-light);
+  --cert-border: var(--cert-border-light);
+  --cert-highlight: var(--cert-highlight-light);
+  --radar-ring-outer: var(--radar-ring-outer-light);
+  --radar-axis: var(--radar-axis-light);
+  --bg-grad-1: var(--bg-grad-1-light);
+  --bg-grad-2: var(--bg-grad-2-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+  --slider-track: var(--slider-track-light);
+
+  /* Base declaration MUST stay light dark so <meta name="color-scheme"> controls the cascade */
+  color-scheme: light dark;
+  accent-color: var(--signal);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 
   --background: var(--ink);
   --foreground: var(--paper);
+}
+
+/* Map <meta name="color-scheme"> back to CSS color-scheme */
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+  --ink: var(--ink-dark);
+  --surface: var(--surface-dark);
+  --surface-raised: var(--surface-raised-dark);
+  --signal: var(--signal-dark);
+  --signal-hover: var(--signal-hover-dark);
+  --signal-dim: var(--signal-dim-dark);
+  --signal-glow: var(--signal-glow-dark);
+  --signal-shadow: var(--signal-shadow-dark);
+  --on-signal: var(--on-signal-dark);
+  --bubble-self: var(--bubble-self-dark);
+  --bubble-self-text: var(--bubble-self-text-dark);
+  --bubble-partner: var(--bubble-partner-dark);
+  --alert: var(--alert-dark);
+  --alert-dim: var(--alert-dim-dark);
+  --on-alert: var(--on-alert-dark);
+  --ash: var(--ash-dark);
+  --paper: var(--paper-dark);
+  --line: var(--line-dark);
+  --line-bright: var(--line-bright-dark);
+  --scrim: var(--scrim-dark);
+  --card-shadow: var(--card-shadow-dark);
+  --card-wash: var(--card-wash-dark);
+  --cert-bg: var(--cert-bg-dark);
+  --cert-border: var(--cert-border-dark);
+  --cert-highlight: var(--cert-highlight-dark);
+  --radar-ring-outer: var(--radar-ring-outer-dark);
+  --radar-axis: var(--radar-axis-dark);
+  --bg-grad-1: var(--bg-grad-1-dark);
+  --bg-grad-2: var(--bg-grad-2-dark);
+  --scrollbar-track: var(--scrollbar-track-dark);
+  --scrollbar-thumb: var(--scrollbar-thumb-dark);
+  --slider-track: var(--slider-track-dark);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:has(> head > meta[name="color-scheme"][content="light dark"]) {
+    --ink: var(--ink-dark);
+    --surface: var(--surface-dark);
+    --surface-raised: var(--surface-raised-dark);
+    --signal: var(--signal-dark);
+    --signal-hover: var(--signal-hover-dark);
+    --signal-dim: var(--signal-dim-dark);
+    --signal-glow: var(--signal-glow-dark);
+    --signal-shadow: var(--signal-shadow-dark);
+    --on-signal: var(--on-signal-dark);
+    --bubble-self: var(--bubble-self-dark);
+    --bubble-self-text: var(--bubble-self-text-dark);
+    --bubble-partner: var(--bubble-partner-dark);
+    --alert: var(--alert-dark);
+    --alert-dim: var(--alert-dim-dark);
+    --on-alert: var(--on-alert-dark);
+    --ash: var(--ash-dark);
+    --paper: var(--paper-dark);
+    --line: var(--line-dark);
+    --line-bright: var(--line-bright-dark);
+    --scrim: var(--scrim-dark);
+    --card-shadow: var(--card-shadow-dark);
+    --card-wash: var(--card-wash-dark);
+    --cert-bg: var(--cert-bg-dark);
+    --cert-border: var(--cert-border-dark);
+    --cert-highlight: var(--cert-highlight-dark);
+    --radar-ring-outer: var(--radar-ring-outer-dark);
+    --radar-axis: var(--radar-axis-dark);
+    --bg-grad-1: var(--bg-grad-1-dark);
+    --bg-grad-2: var(--bg-grad-2-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
+    --slider-track: var(--slider-track-dark);
+  }
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --ink: light-dark(var(--ink-light), var(--ink-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --surface-raised: light-dark(var(--surface-raised-light), var(--surface-raised-dark));
+    --signal: light-dark(var(--signal-light), var(--signal-dark));
+    --signal-hover: light-dark(var(--signal-hover-light), var(--signal-hover-dark));
+    --signal-dim: light-dark(var(--signal-dim-light), var(--signal-dim-dark));
+    --signal-glow: light-dark(var(--signal-glow-light), var(--signal-glow-dark));
+    --signal-shadow: light-dark(var(--signal-shadow-light), var(--signal-shadow-dark));
+    --on-signal: light-dark(var(--on-signal-light), var(--on-signal-dark));
+    --bubble-self: light-dark(var(--bubble-self-light), var(--bubble-self-dark));
+    --bubble-self-text: light-dark(var(--bubble-self-text-light), var(--bubble-self-text-dark));
+    --bubble-partner: light-dark(var(--bubble-partner-light), var(--bubble-partner-dark));
+    --alert: light-dark(var(--alert-light), var(--alert-dark));
+    --alert-dim: light-dark(var(--alert-dim-light), var(--alert-dim-dark));
+    --on-alert: light-dark(var(--on-alert-light), var(--on-alert-dark));
+    --ash: light-dark(var(--ash-light), var(--ash-dark));
+    --paper: light-dark(var(--paper-light), var(--paper-dark));
+    --line: light-dark(var(--line-light), var(--line-dark));
+    --line-bright: light-dark(var(--line-bright-light), var(--line-bright-dark));
+    --scrim: light-dark(var(--scrim-light), var(--scrim-dark));
+    --cert-bg: light-dark(var(--cert-bg-light), var(--cert-bg-dark));
+    --cert-border: light-dark(var(--cert-border-light), var(--cert-border-dark));
+    --cert-highlight: light-dark(var(--cert-highlight-light), var(--cert-highlight-dark));
+    --radar-ring-outer: light-dark(var(--radar-ring-outer-light), var(--radar-ring-outer-dark));
+    --radar-axis: light-dark(var(--radar-axis-light), var(--radar-axis-dark));
+    --bg-grad-1: light-dark(var(--bg-grad-1-light), var(--bg-grad-1-dark));
+    --bg-grad-2: light-dark(var(--bg-grad-2-light), var(--bg-grad-2-dark));
+    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+    --slider-track: light-dark(var(--slider-track-light), var(--slider-track-dark));
+  }
+}
+
+/* CSS-driven icon visibility for theme toggle (zero hydration mismatch) */
+.theme-show-when-dark {
+  display: none;
+}
+
+.theme-show-when-light {
+  display: inline-flex;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-show-when-dark {
+  display: inline-flex;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-show-when-light {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:has(> head > meta[name="color-scheme"][content="light dark"]) .theme-show-when-dark {
+    display: inline-flex;
+  }
+
+  :root:has(> head > meta[name="color-scheme"][content="light dark"]) .theme-show-when-light {
+    display: none;
+  }
 }
 
 html, body {
@@ -32,48 +268,152 @@ html, body {
 }
 
 body {
-  background-color: #0A0F0D;
-  background-image: 
-    radial-gradient(ellipse 60% 40% at 50% 0%, rgba(62, 207, 142, 0.05) 0%, transparent 70%),
-    radial-gradient(ellipse 40% 30% at 100% 100%, rgba(30, 74, 56, 0.08) 0%, transparent 60%);
+  background-color: var(--ink);
+  background-image:
+    radial-gradient(circle 420px at 98% 12%, var(--bg-grad-1) 0%, transparent 68%),
+    radial-gradient(circle 440px at 0% 94%, var(--bg-grad-2) 0%, transparent 66%);
 }
 
-/* Instrument Panel Styling */
-.instrument-panel {
+/* Soft elevated card styling */
+.surface-card {
   background-color: var(--surface);
   border: 1px solid var(--line);
+  box-shadow: var(--card-shadow);
 }
 
-.instrument-panel-raised {
-  background-color: var(--surface-raised);
+.surface-card-wash {
+  background-color: var(--surface);
+  background-image: var(--card-wash);
   border: 1px solid var(--line);
-}
-
-.instrument-border {
-  border: 1px solid var(--line);
+  box-shadow: var(--card-shadow);
 }
 
 /* Equipment Certification Tag styling */
 .cert-badge {
-  background-color: rgba(18, 24, 21, 0.9);
-  border: 1px solid rgba(233, 242, 236, 0.1);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  background-color: var(--cert-bg);
+  border: 1px solid var(--cert-border);
+  box-shadow: var(--card-shadow), inset 0 1px 0 var(--cert-highlight);
 }
 
-/* Push to talk button active state */
+/* Primary CTA button */
 .btn-ptt {
   background-color: var(--signal);
-  color: var(--ink);
+  color: var(--on-signal);
   transition: transform 0.12s ease-out, background-color 0.12s ease-out, box-shadow 0.15s ease-out;
 }
 
 .btn-ptt:hover {
-  background-color: #4ee29f;
-  box-shadow: 0 0 24px rgba(62, 207, 142, 0.35);
+  background-color: var(--signal-hover);
+  box-shadow: 0 8px 24px -4px var(--signal-shadow);
 }
 
 .btn-ptt:active {
-  transform: scale(0.97);
+  transform: scale(0.98);
+}
+
+/* Brand-Consistent Range Slider (Match Radius) */
+.mez-range-slider {
+  --slider-track-size: 0.375rem;
+  --slider-thumb-size: 1.25rem;
+  --slider-track-radius: 999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: var(--slider-track);
+  --slider-fill-color: var(--signal);
+  --slider-thumb-bg: var(--surface);
+  --slider-direction: to right;
+
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  block-size: 2rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mez-range-slider:dir(rtl) {
+  --slider-direction: to left;
+}
+
+.mez-range-slider::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress, 0%),
+    var(--slider-track-color) var(--slider-progress, 0%)
+  );
+}
+
+.mez-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2.5px solid var(--slider-fill-color);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-bg);
+  box-shadow: 0 2px 6px rgba(15, 29, 23, 0.15);
+  transition: transform 0.12s ease-out;
+}
+
+.mez-range-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.08);
+}
+
+.mez-range-slider::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+
+.mez-range-slider::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+.mez-range-slider::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2.5px solid var(--slider-fill-color);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-bg);
+  box-shadow: 0 2px 6px rgba(15, 29, 23, 0.15);
+}
+
+.mez-range-slider:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* Mobile Navigation Dialog Drawer */
+dialog.nav-drawer {
+  inset: 0;
+  margin: 0;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  max-width: min(20rem, 85dvw);
+  width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  background-color: var(--surface);
+  color: var(--paper);
+  border-inline-start: 1px solid var(--line);
+  box-shadow: -8px 0 32px rgba(15, 29, 23, 0.15);
+}
+
+dialog.nav-drawer::backdrop {
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
 }
 
 /* Focus visibility for accessibility */
@@ -82,23 +422,25 @@ body {
   outline-offset: 2px;
 }
 
-/* Custom Scrollbars for Instrument Feel */
-::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
+/* Legacy scrollbar fallback for browsers without scrollbar-color */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
 
-::-webkit-scrollbar-track {
-  background: var(--surface);
-}
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 
-::-webkit-scrollbar-thumb {
-  background: var(--signal-dim);
-  border-radius: 2px;
-}
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 2px;
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--ash);
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--ash);
+  }
 }
 
 /* Loading Bar Countdown Animation for Confirm Buttons */
@@ -114,6 +456,21 @@ body {
 .animate-countdown-bar {
   animation: countdown-bar 3s linear forwards;
   transform-origin: left;
+}
+
+/* Forced Colors Mode support */
+@media (forced-colors: active) {
+  .btn-ptt,
+  .cert-badge,
+  .surface-card,
+  .surface-card-wash,
+  dialog.nav-drawer {
+    border: 1px solid ButtonText;
+  }
+
+  [aria-current="page"] {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* Respect prefers-reduced-motion everywhere */
@@ -135,4 +492,3 @@ body {
     animation: none !important;
   }
 }
-

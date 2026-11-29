@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Mail, Shield, ArrowRight, Loader2, Radio } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "@/components/common/Logo";
+import { ThemeToggle } from "@/components/common/ThemeToggle";
 
 export default function AuthPage() {
   const [email, setEmail] = useState("");
@@ -64,9 +65,12 @@ export default function AuthPage() {
   return (
     <div className="flex-1 flex flex-col items-center justify-center p-4 bg-ink text-paper font-body">
       <div className="w-full max-w-md p-6 sm:p-8 rounded-2xl bg-surface border border-line shadow-2xl animate-fade-in relative">
+        <div className="absolute top-4 right-4">
+          <ThemeToggle />
+        </div>
         <div className="flex flex-col items-center text-center mb-6">
           <Link href="/" className="inline-flex items-center gap-2 mb-3 group">
-            <div className="w-12 h-12 rounded-xl bg-surface-raised border border-signal/40 flex items-center justify-center text-signal group-hover:border-signal group-hover:shadow-[0_0_16px_rgba(47,228,141,0.3)] transition-all shadow-sm">
+            <div className="w-12 h-12 rounded-xl bg-surface-raised border border-signal/40 flex items-center justify-center text-signal group-hover:border-signal group-hover:shadow-[0_0_16px_var(--signal-shadow)] transition-all shadow-sm">
               <Logo size={32} withGlow className="group-hover:scale-105 transition-transform" />
             </div>
           </Link>
@@ -150,7 +154,7 @@ export default function AuthPage() {
             className="btn-ptt w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg font-display font-bold text-xs sm:text-sm shadow-md disabled:opacity-50"
           >
             {loading ? (
-              <Loader2 className="w-4 h-4 animate-spin text-ink" />
+              <Loader2 className="w-4 h-4 animate-spin text-on-signal" />
             ) : (
               <>
                 <span>Send Signal Key</span>

@@ -4,8 +4,8 @@
   "description": "A local random-chat platform for spontaneous 1-to-1 conversations with people nearby based on distance proximity.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0A0F0D",
-  "theme_color": "#0A0F0D",
+  "background_color": "#F7FAF8",
+  "theme_color": "#F7FAF8",
   "icons": [
     {
       "src": "/favicon-16x16.png",

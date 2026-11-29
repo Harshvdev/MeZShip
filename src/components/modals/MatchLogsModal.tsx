@@ -73,7 +73,7 @@ export function MatchLogsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/80 backdrop-blur-md animate-fade-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim backdrop-blur-md animate-fade-in">
       <div className="relative w-full max-w-lg rounded-2xl bg-surface border border-line-bright p-5 shadow-2xl space-y-4 max-h-[90vh] flex flex-col animate-slide-up">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-line pb-3">
