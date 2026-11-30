@@ -57,7 +57,7 @@ export const MessageBubble = memo(function MessageBubble({
       const parent = bubbleRef.current.closest(".overflow-y-auto") || bubbleRef.current.parentElement;
       if (parent) {
         const parentRect = parent.getBoundingClientRect();
-        if (bubbleRect.top - parentRect.top < 60) {
+        if (bubbleRect.top - parentRect.top < 80) {
           setPlacement("bottom");
           return;
         }
@@ -286,7 +286,7 @@ export const MessageBubble = memo(function MessageBubble({
               placement === "top" ? "-top-12 origin-bottom" : "top-full mt-2 origin-top"
             } ${
               isSelf ? "right-0" : "left-0"
-            } max-w-[calc(100vw-3rem)] flex items-center gap-0.5 sm:gap-1 px-2 py-1.5 rounded-full bg-surface-raised/95 backdrop-blur-md border border-line-bright shadow-2xl animate-fade-in`}
+            } max-w-[calc(100vw-3rem)] overflow-x-auto flex items-center gap-0.5 sm:gap-1 px-2 py-1.5 rounded-full bg-surface-raised/95 backdrop-blur-md border border-line-bright shadow-2xl animate-fade-in`}
           >
             {ALLOWED_REACTION_EMOJIS.map((emoji) => {
               const hasReacted = currentUserId && reactions?.[emoji]?.includes(currentUserId);

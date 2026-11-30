@@ -27,6 +27,7 @@ interface ChatWindowProps {
   partnerLeaveReason?: "skip" | "leave" | "disconnect" | null;
   isPartnerTyping?: boolean;
   isReconnecting?: boolean;
+  isPartnerAway?: boolean;
   onTypingChange?: (isTyping: boolean) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
   onSendMessage: (text: string, replyTo?: MessageReplyInfo) => void;
@@ -44,6 +45,7 @@ export function ChatWindow({
   partnerLeaveReason,
   isPartnerTyping = false,
   isReconnecting = false,
+  isPartnerAway = false,
   onTypingChange,
   onToggleReaction,
   onSendMessage,
@@ -229,14 +231,20 @@ export function ChatWindow({
             <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-ash leading-tight mt-0.5 whitespace-nowrap overflow-hidden">
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isPartnerLeft || isReconnecting ? "bg-alert" : "bg-signal"
-                } ${isReconnecting ? "animate-pulse" : ""}`}
+                  isPartnerLeft || isReconnecting
+                    ? "bg-alert"
+                    : isPartnerAway
+                    ? "bg-amber-400"
+                    : "bg-signal"
+                } ${isReconnecting || (isPartnerAway && !isPartnerLeft) ? "animate-pulse" : ""}`}
               />
               <span>
                 {isPartnerLeft
                   ? "Disconnected"
                   : isReconnecting
                   ? "Reconnecting..."
+                  : isPartnerAway
+                  ? "Away · Waiting..."
                   : "Online"}
               </span>
               <span className="lg:hidden text-ash/75 truncate">
@@ -383,7 +391,7 @@ export function ChatWindow({
           <div className="space-y-1 sm:space-y-2">
             {messages.map((msg) => (
               <MessageBubble
-                key={msg.id}
+                key={msg.clientMsgId || msg.id}
                 message={msg}
                 currentUserId={currentUserId}
                 partnerDisplayName={partner?.displayName}

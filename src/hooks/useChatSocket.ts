@@ -77,6 +77,7 @@ export function useChatSocket(
   const [onlineCount, setOnlineCount] = useState<number>(0);
   const [isPartnerTyping, setIsPartnerTyping] = useState<boolean>(false);
   const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
+  const [isPartnerAway, setIsPartnerAway] = useState<boolean>(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const currentRadiusRef = useRef<number>(5000);
@@ -99,6 +100,7 @@ export function useChatSocket(
   const lastTypingSentRef = useRef<number>(0);
   const pendingAcksRef = useRef<Map<string, any>>(new Map());
   const outboundQueueRef = useRef<Array<{ clientMsgId: string; text: string; replyTo?: MessageReplyInfo }>>([]);
+  const outboundReactionsRef = useRef<Array<{ messageId: string; emoji: string }>>([]);
   const startMatchingRef = useRef<(radius?: number, isResumeQueue?: boolean) => void>(() => {});
 
   chatStateRef.current = chatState;
@@ -349,6 +351,8 @@ export function useChatSocket(
         roomReconnectAttemptsRef.current = 0;
         handshakeRejectCountRef.current = 0;
         setIsReconnecting(false);
+        setIsPartnerAway(false);
+        outboundReactionsRef.current = [];
       } else {
         setIsReconnecting(true);
       }
@@ -369,7 +373,9 @@ export function useChatSocket(
         if (handledTerminalClose) return;
         handledTerminalClose = true;
         outboundQueueRef.current = [];
+        outboundReactionsRef.current = [];
         setIsReconnecting(false);
+        setIsPartnerAway(false);
         setPartnerLeaveReason(reason);
         setChatState("PARTNER_SKIPPED");
         setStatusMessage(msg);
@@ -465,6 +471,22 @@ export function useChatSocket(
               const queued = [...outboundQueueRef.current];
               outboundQueueRef.current = [];
               for (const item of queued) {
+                const prevTimer = pendingAcksRef.current.get(item.clientMsgId);
+                if (prevTimer) clearTimeout(prevTimer);
+                const ackTimer = setTimeout(() => {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.clientMsgId === item.clientMsgId && m.status === "sending"
+                        ? wsRef.current && wsRef.current.readyState === WebSocket.OPEN
+                          ? { ...m, status: "sent" }
+                          : { ...m, status: "failed" }
+                        : m
+                    )
+                  );
+                  pendingAcksRef.current.delete(item.clientMsgId);
+                }, 1500);
+                pendingAcksRef.current.set(item.clientMsgId, ackTimer);
+
                 try {
                   ws.send(
                     JSON.stringify({
@@ -475,6 +497,8 @@ export function useChatSocket(
                     })
                   );
                 } catch {
+                  clearTimeout(ackTimer);
+                  pendingAcksRef.current.delete(item.clientMsgId);
                   setMessages((prev) =>
                     prev.map((m) =>
                       m.clientMsgId === item.clientMsgId ? { ...m, status: "failed" } : m
@@ -483,10 +507,38 @@ export function useChatSocket(
                 }
               }
             }
+
+            // Flush any reactions toggled while the socket was reconnecting
+            if (outboundReactionsRef.current.length > 0 && ws.readyState === WebSocket.OPEN) {
+              const queuedReactions = [...outboundReactionsRef.current];
+              outboundReactionsRef.current = [];
+              for (const item of queuedReactions) {
+                try {
+                  ws.send(
+                    JSON.stringify({
+                      type: "reaction",
+                      messageId: item.messageId,
+                      emoji: item.emoji,
+                    })
+                  );
+                } catch {
+                  // Ignore send error on reconnect flush
+                }
+              }
+            }
           } else if (data.type === "partner_connected") {
             setIsReconnecting(false);
+            setIsPartnerAway(false);
             setStatusMessage("Partner connected. Say hi!");
+          } else if (data.type === "partner_status") {
+            setIsPartnerAway(data.status === "away");
+            if (data.status === "online") {
+              setIsReconnecting(false);
+            }
           } else if (data.type === "message") {
+            if (data.senderId !== userId) {
+              setIsPartnerAway(false);
+            }
             setIsPartnerTyping(false);
             if (partnerTypingTimeoutRef.current) {
               clearTimeout(partnerTypingTimeoutRef.current);
@@ -495,7 +547,9 @@ export function useChatSocket(
             setMessages((prev) => {
               // If this message was echoed back from our own send, reconcile optimistic message
               const pendingIdx = prev.findIndex(
-                (m) => m.isSelf && m.status === "sending" && m.text === data.text
+                (m) =>
+                  (data.clientMsgId && m.clientMsgId === data.clientMsgId) ||
+                  (m.isSelf && m.status === "sending" && m.text === data.text)
               );
               if (pendingIdx !== -1 && data.senderId === userId) {
                 const updated = [...prev];
@@ -517,13 +571,18 @@ export function useChatSocket(
                 return updated;
               }
 
-              // Deduplicate by id if already in array
-              if (prev.some((m) => m.id === data.id)) {
+              // Deduplicate by id or clientMsgId if already in array
+              if (
+                prev.some(
+                  (m) => m.id === data.id || (data.clientMsgId && m.clientMsgId === data.clientMsgId)
+                )
+              ) {
                 return prev;
               }
 
               const newMsg: ChatMessage = {
                 id: data.id,
+                clientMsgId: data.clientMsgId,
                 senderId: data.senderId,
                 isSelf: data.senderId === userId,
                 text: data.text,
@@ -559,6 +618,7 @@ export function useChatSocket(
               })
             );
           } else if (data.type === "typing_start") {
+            setIsPartnerAway(false);
             setIsPartnerTyping(true);
             if (partnerTypingTimeoutRef.current) clearTimeout(partnerTypingTimeoutRef.current);
             partnerTypingTimeoutRef.current = setTimeout(() => {
@@ -707,8 +767,10 @@ export function useChatSocket(
 
       currentRadiusRef.current = radius;
       outboundQueueRef.current = [];
+      outboundReactionsRef.current = [];
       activeMatchIdRef.current = null;
       setIsReconnecting(false);
+      setIsPartnerAway(false);
       setMessages([]);
       setPartner(null);
       setCurrentMatchId(null);
@@ -987,8 +1049,10 @@ export function useChatSocket(
     closeCurrentSocket();
     isManualReconnectingRef.current = false;
     outboundQueueRef.current = [];
+    outboundReactionsRef.current = [];
     activeMatchIdRef.current = null;
     setIsReconnecting(false);
+    setIsPartnerAway(false);
     setChatState("IDLE");
     setMessages([]);
     setPartner(null);
@@ -1138,7 +1202,7 @@ export function useChatSocket(
   // Toggle a reaction emoji on a message
   const toggleReaction = useCallback(
     (messageId: string, emoji: string) => {
-      if (!userId || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      if (!userId || chatStateRef.current !== "MATCHED" || partnerLeaveReasonRef.current) {
         return;
       }
 
@@ -1153,6 +1217,17 @@ export function useChatSocket(
         })
       );
 
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        outboundReactionsRef.current.push({ messageId, emoji });
+        if (
+          activeMatchIdRef.current &&
+          (!wsRef.current || wsRef.current.readyState !== WebSocket.CONNECTING)
+        ) {
+          connectToRoom(activeMatchIdRef.current, true);
+        }
+        return;
+      }
+
       try {
         wsRef.current.send(
           JSON.stringify({
@@ -1163,10 +1238,44 @@ export function useChatSocket(
         );
       } catch (err) {
         console.error("Failed to send reaction:", err);
+        outboundReactionsRef.current.push({ messageId, emoji });
       }
     },
-    [userId]
+    [userId, connectToRoom]
   );
+
+  // Immediately end room if the user refreshes, closes the tab, or quits the browser
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (
+        chatStateRef.current === "MATCHED" &&
+        activeMatchIdRef.current &&
+        !partnerLeaveReasonRef.current
+      ) {
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ type: "client_unload" }));
+          } catch {}
+        }
+        if (token) {
+          try {
+            fetch(getApiUrl(`/api/room/${activeMatchIdRef.current}/leave`), {
+              method: "POST",
+              keepalive: true,
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
+            }).catch(() => {});
+          } catch {}
+        }
+      }
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [token]);
 
   // Handle mobile backgrounding, sleep resume, and network recovery
   useEffect(() => {
@@ -1238,6 +1347,7 @@ export function useChatSocket(
     onlineCount,
     isPartnerTyping,
     isReconnecting,
+    isPartnerAway,
     setOnlineCount,
     startMatching,
     sendMessage,

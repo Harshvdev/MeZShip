@@ -618,6 +618,31 @@ export default {
       });
     }
 
+    // 9. Immediate room termination beacon on browser refresh/close (POST /api/room/:matchId/leave)
+    if (url.pathname.startsWith("/api/room/") && url.pathname.endsWith("/leave") && request.method === "POST") {
+      const authHeader = request.headers.get("Authorization");
+      const authUser = await verifySupabaseToken(authHeader, env);
+      if (!authUser) return errorResponse("Unauthorized", 401);
+
+      const matchId = url.pathname.slice("/api/room/".length, -"/leave".length);
+      if (!matchId) return errorResponse("Missing matchId", 400);
+
+      try {
+        const roomId = env.MATCH_ROOM.idFromName(matchId);
+        const room = env.MATCH_ROOM.get(roomId);
+        await room.fetch(
+          new Request("https://internal/end_room", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reason: "disconnect", initiatorId: authUser.userId }),
+          })
+        );
+        return jsonResponse({ success: true });
+      } catch (e) {
+        return errorResponse("Failed to leave room", 500);
+      }
+    }
+
       return errorResponse("Endpoint not found", 404);
     } catch (err: any) {
       console.error("Worker HTTP uncaught error:", err);

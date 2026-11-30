@@ -15,6 +15,7 @@ export type WebSocketClientMessage =
   | { type: "typing_stop" }
   | { type: "skip" }
   | { type: "leave" }
+  | { type: "client_unload" }
   | { type: "ping" };
 
 export type WebSocketServerMessage =
@@ -23,7 +24,8 @@ export type WebSocketServerMessage =
   | { type: "match_found"; matchId: string; distanceMeters: number; hasPreciseDistance?: boolean; partner: { userId: string; displayName: string }; campusId?: string }
   | { type: "chat_ready"; matchId: string; userId: string }
   | { type: "partner_connected"; message: string }
-  | { type: "message"; id: string; senderId: string; text: string; timestamp: number; replyTo?: MessageReplyInfo }
+  | { type: "partner_status"; status: "away" | "online" }
+  | { type: "message"; id: string; clientMsgId?: string; senderId: string; text: string; timestamp: number; replyTo?: MessageReplyInfo }
   | { type: "message_ack"; clientMsgId: string; id: string; timestamp: number }
   | { type: "reaction"; messageId: string; emoji: string; senderId: string }
   | { type: "typing_start"; senderId: string }

@@ -69,6 +69,7 @@ export function HomeView() {
     onlineCount,
     isPartnerTyping,
     isReconnecting,
+    isPartnerAway,
     setOnlineCount,
     startMatching,
     sendMessage,
@@ -321,6 +322,7 @@ export function HomeView() {
                 partnerLeaveReason={partnerLeaveReason}
                 isPartnerTyping={isPartnerTyping}
                 isReconnecting={isReconnecting}
+                isPartnerAway={isPartnerAway}
                 onTypingChange={sendTyping}
                 onToggleReaction={toggleReaction}
                 onSendMessage={sendMessage}
