@@ -5,6 +5,16 @@ export interface MessageReplyInfo {
   text: string;
 }
 
+export interface RoomHistoryMessage {
+  id: string;
+  clientMsgId?: string;
+  senderId: string;
+  text: string;
+  timestamp: number;
+  replyTo?: MessageReplyInfo;
+  reactions?: Record<string, string[]>;
+}
+
 export type WebSocketClientMessage =
   | { type: "join_queue"; userId: string; displayName: string; lat: number; lng: number; radius: number; campusIds?: string[] }
   | { type: "update_location"; lat: number; lng: number; radius?: number }
@@ -24,6 +34,7 @@ export type WebSocketServerMessage =
   | { type: "search_timeout"; message: string }
   | { type: "match_found"; matchId: string; distanceMeters: number; hasPreciseDistance?: boolean; partner: { userId: string; displayName: string }; campusId?: string }
   | { type: "chat_ready"; matchId: string; userId: string }
+  | { type: "room_history"; messages: RoomHistoryMessage[] }
   | { type: "partner_connected"; message: string }
   | { type: "partner_status"; status: "away" | "online" }
   | { type: "inactivity_warning"; remainingSeconds: number }

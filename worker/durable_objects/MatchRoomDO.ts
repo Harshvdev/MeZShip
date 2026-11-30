@@ -28,6 +28,17 @@ interface SocketAttachment {
   userId: string;
   displayName: string;
   matchId: string;
+  clientId?: string;
+}
+
+interface RoomHistoryItem {
+  id: string;
+  clientMsgId?: string;
+  senderId: string;
+  text: string;
+  timestamp: number;
+  replyTo?: { id: string; senderId: string; senderName?: string; text: string };
+  reactions?: Record<string, string[]>;
 }
 
 // Grace period before treating a mobile background/network drop as a permanent disconnect (45 seconds)
@@ -37,6 +48,7 @@ const INACTIVITY_WARNING_MS = 150_000;
 const INACTIVITY_TIMEOUT_MS = 180_000;
 const MAX_PENDING_MESSAGES = 30;
 const MAX_RECENT_ACKS = 20;
+const MAX_ROOM_HISTORY = 50;
 
 interface RecentClientAck {
   clientMsgId: string;
@@ -74,6 +86,43 @@ export class MatchRoomDO extends DurableObject<Env> {
 
   private async getRecentAcks(): Promise<RecentClientAck[]> {
     return (await this.ctx.storage.get<RecentClientAck[]>("recentAcks")) || [];
+  }
+
+  private async getRoomHistory(): Promise<RoomHistoryItem[]> {
+    return (await this.ctx.storage.get<RoomHistoryItem[]>("roomHistory")) || [];
+  }
+
+  private async appendRoomHistoryMessage(item: RoomHistoryItem): Promise<void> {
+    const history = await this.getRoomHistory();
+    if (history.some((m) => m.id === item.id)) return;
+    history.push(item);
+    await this.ctx.storage.put("roomHistory", history.slice(-MAX_ROOM_HISTORY));
+  }
+
+  private async toggleRoomHistoryReaction(
+    messageId: string,
+    emoji: string,
+    userId: string
+  ): Promise<void> {
+    const history = await this.getRoomHistory();
+    const target = history.find((m) => m.id === messageId || m.clientMsgId === messageId);
+    if (!target) return;
+
+    const reactions = { ...(target.reactions || {}) };
+    const users = reactions[emoji] ? [...reactions[emoji]] : [];
+    const idx = users.indexOf(userId);
+    if (idx !== -1) {
+      users.splice(idx, 1);
+    } else {
+      users.push(userId);
+    }
+    if (users.length === 0) {
+      delete reactions[emoji];
+    } else {
+      reactions[emoji] = users;
+    }
+    target.reactions = reactions;
+    await this.ctx.storage.put("roomHistory", history);
   }
 
   private async recordRecentAck(ack: RecentClientAck): Promise<void> {
@@ -169,7 +218,7 @@ export class MatchRoomDO extends DurableObject<Env> {
           };
           this.matchContext = matchCtx;
           await this.ctx.storage.put("matchContext", matchCtx);
-          await this.syncRoomAlarm();
+          this.ctx.waitUntil(this.syncRoomAlarm());
         }
         return new Response(JSON.stringify({ success: true, matchContext: this.matchContext }), {
           status: 200,
@@ -185,6 +234,7 @@ export class MatchRoomDO extends DurableObject<Env> {
       const userId = url.searchParams.get("userId") || "";
       const displayName = url.searchParams.get("displayName") || "Anonymous";
       const matchId = url.searchParams.get("matchId") || "";
+      const clientId = url.searchParams.get("clientId") || "";
 
       if (!userId || !matchId) {
         return new Response("Missing parameters", { status: 400 });
@@ -236,28 +286,44 @@ export class MatchRoomDO extends DurableObject<Env> {
 
       // Clear any pending background-disconnect grace timer for this returning user & ensure inactivity alarm is armed
       await this.clearUserGrace(userId);
-      await this.syncRoomAlarm();
+      this.ctx.waitUntil(this.syncRoomAlarm());
 
-      // Deduplicate active sockets for this user in this room (close any older socket for this user)
+      // Deduplicate only sockets belonging to the same browser tab/clientId so other devices stay connected
       const existingSockets = this.ctx.getWebSockets(userId);
       for (const oldWs of existingSockets) {
-        try {
-          oldWs.serializeAttachment(null);
-          oldWs.close(1000, "Replaced by newer room connection");
-        } catch {}
+        const oldAtt = oldWs.deserializeAttachment() as SocketAttachment | null;
+        const isSameDeviceTab = clientId
+          ? oldAtt?.clientId === clientId
+          : !oldAtt?.clientId;
+        if (isSameDeviceTab) {
+          try {
+            oldWs.serializeAttachment(null);
+            oldWs.close(1000, "Replaced by newer tab connection");
+          } catch {}
+        }
       }
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
 
-      // Persist unique socketId in attachment on server WebSocket for hibernation resilience
+      // Persist unique socketId + clientId in attachment on server WebSocket for multi-device & hibernation resilience
       const socketId = `ws_${crypto.randomUUID()}`;
-      const attachment: SocketAttachment = { socketId, userId, displayName, matchId };
+      const attachment: SocketAttachment = {
+        socketId,
+        userId,
+        displayName,
+        matchId,
+        ...(clientId ? { clientId } : {}),
+      };
       server.serializeAttachment(attachment);
       this.ctx.acceptWebSocket(server, [userId, socketId]);
 
-      // Read buffered messages & recent acks before microtask so reconnect replays everything cleanly
-      const buffered = await this.getPendingMessages();
+      // Read buffered messages, recent acks, and active session history in parallel
+      const [buffered, allRecentAcks, roomHistory] = await Promise.all([
+        this.getPendingMessages(),
+        this.getRecentAcks(),
+        this.getRoomHistory(),
+      ]);
       const forThisUser: PendingMessage[] = [];
       const remaining: PendingMessage[] = [];
       for (const item of buffered) {
@@ -268,12 +334,12 @@ export class MatchRoomDO extends DurableObject<Env> {
         }
       }
       if (forThisUser.length > 0) {
-        await this.setPendingMessages(remaining);
+        this.ctx.waitUntil(this.setPendingMessages(remaining));
       }
 
-      const recentAcks = (await this.getRecentAcks()).filter((a) => a.senderId === userId);
+      const recentAcks = allRecentAcks.filter((a) => a.senderId === userId);
 
-      // Deliver chat_ready, replay acks + buffered messages, and broadcast online status on next microtask
+      // Deliver chat_ready, session history, replay acks + buffered messages, and broadcast online status
       queueMicrotask(() => {
         try {
           server.send(
@@ -283,6 +349,15 @@ export class MatchRoomDO extends DurableObject<Env> {
               userId,
             })
           );
+
+          if (roomHistory.length > 0) {
+            server.send(
+              JSON.stringify({
+                type: "room_history",
+                messages: roomHistory,
+              })
+            );
+          }
 
           for (const ack of recentAcks) {
             try {
@@ -386,7 +461,7 @@ export class MatchRoomDO extends DurableObject<Env> {
     // 3. Room termination endpoint when reported, blocked, or unloaded
     if (url.pathname === "/end_room" && request.method === "POST") {
       try {
-        const body: { reason?: string; initiatorId?: string } = await request.json();
+        const body: { reason?: string; initiatorId?: string; clientId?: string } = await request.json();
         const reason: EndReason = body.reason === "reported" ? "leave" : "disconnect";
         const matchCtx = await this.getMatchContext();
         if (!matchCtx) {
@@ -395,6 +470,32 @@ export class MatchRoomDO extends DurableObject<Env> {
         if (body.initiatorId && body.initiatorId !== matchCtx.userA && body.initiatorId !== matchCtx.userB) {
           return new Response(JSON.stringify({ success: false, error: "Unauthorized" }), { status: 403 });
         }
+
+        // If user closed one of several active devices/tabs, keep the chat alive for their other open device(s)
+        if (body.reason === "unload" && body.initiatorId) {
+          const userSockets = this.ctx.getWebSockets(body.initiatorId);
+          const hasOtherDeviceOpen = userSockets.some((s) => {
+            if (s.readyState !== 1) return false;
+            const att = s.deserializeAttachment() as SocketAttachment | null;
+            if (!att || att.userId !== body.initiatorId) return false;
+            if (body.clientId && att.clientId === body.clientId) return false;
+            return Boolean(body.clientId && att.clientId !== body.clientId);
+          });
+
+          if (hasOtherDeviceOpen) {
+            for (const s of userSockets) {
+              const att = s.deserializeAttachment() as SocketAttachment | null;
+              if (body.clientId && att?.clientId === body.clientId) {
+                try {
+                  s.serializeAttachment(null);
+                  s.close(1000, "Tab closed");
+                } catch {}
+              }
+            }
+            return new Response(JSON.stringify({ success: true, multiDeviceKeptAlive: true }));
+          }
+        }
+
         if (!matchCtx.endedAt) {
           matchCtx.endedAt = Date.now();
           matchCtx.endReason = reason;
@@ -403,6 +504,7 @@ export class MatchRoomDO extends DurableObject<Env> {
         await this.syncRoomAlarm({});
         await this.setPendingMessages([]);
         await this.ctx.storage.delete("recentAcks");
+        await this.ctx.storage.delete("roomHistory");
 
         this.broadcast({
           type: "partner_skipped",
@@ -432,6 +534,7 @@ export class MatchRoomDO extends DurableObject<Env> {
     if (!matchCtx || matchCtx.endedAt !== null) {
       await this.syncRoomAlarm({});
       await this.setPendingMessages([]);
+      await this.ctx.storage.delete("roomHistory");
       return;
     }
 
@@ -608,7 +711,17 @@ export class MatchRoomDO extends DurableObject<Env> {
           await this.setPendingMessages(existing);
         }
 
-        // Always record and acknowledge receipt directly to sender socket
+        // Save to ephemeral active-session history (wiped on disconnect) & acknowledge receipt to sender socket
+        this.ctx.waitUntil(
+          this.appendRoomHistoryMessage({
+            id: msgId,
+            ...(clientMsgId ? { clientMsgId } : {}),
+            senderId,
+            text,
+            timestamp: now,
+            ...(replyTo ? { replyTo } : {}),
+          })
+        );
         if (clientMsgId) {
           await this.recordRecentAck({ clientMsgId, senderId, id: msgId, timestamp: now });
           try {
@@ -629,6 +742,7 @@ export class MatchRoomDO extends DurableObject<Env> {
         const emoji = String(data.emoji || "").trim();
         if (!messageId || !emoji) return;
         await this.touchActivity(true);
+        this.ctx.waitUntil(this.toggleRoomHistoryReaction(messageId, emoji, senderId));
 
         const payload = JSON.stringify({
           type: "reaction",
@@ -677,11 +791,12 @@ export class MatchRoomDO extends DurableObject<Env> {
           const targetAttachment = socket.deserializeAttachment() as SocketAttachment | null;
           const targetSocketId = targetTags[1] || targetAttachment?.socketId;
 
-          const isCurrentSocket =
+          const isSameUserSocket =
+            targetAttachment?.userId === senderId ||
             socket === ws ||
             (currentSocketId && targetSocketId && targetSocketId === currentSocketId);
 
-          if (!isCurrentSocket) {
+          if (!isSameUserSocket) {
             try {
               socket.send(payload);
             } catch (e) {
@@ -694,7 +809,14 @@ export class MatchRoomDO extends DurableObject<Env> {
       } else if (data.type === "leave") {
         await this.handleSkip(ws, senderId, "leave");
       } else if (data.type === "client_unload") {
-        await this.handleSkip(ws, senderId, "disconnect");
+        if (this.hasOpenSocketForUser(senderId, ws)) {
+          try {
+            ws.serializeAttachment(null);
+            ws.close(1000, "Tab closed");
+          } catch {}
+        } else {
+          await this.handleSkip(ws, senderId, "disconnect");
+        }
       }
     } catch (err) {
       console.error("MatchRoom WS error:", err);
@@ -754,6 +876,7 @@ export class MatchRoomDO extends DurableObject<Env> {
     await this.syncRoomAlarm({});
     await this.setPendingMessages([]);
     await this.ctx.storage.delete("recentAcks");
+    await this.ctx.storage.delete("roomHistory");
 
     this.broadcast({
       type: "partner_skipped",
@@ -783,6 +906,7 @@ export class MatchRoomDO extends DurableObject<Env> {
     await this.syncRoomAlarm({});
     await this.setPendingMessages([]);
     await this.ctx.storage.delete("recentAcks");
+    await this.ctx.storage.delete("roomHistory");
 
     const payload = JSON.stringify({
       type: "partner_skipped",
@@ -817,6 +941,7 @@ export class MatchRoomDO extends DurableObject<Env> {
     await this.syncRoomAlarm({});
     await this.setPendingMessages([]);
     await this.ctx.storage.delete("recentAcks");
+    await this.ctx.storage.delete("roomHistory");
 
     let defaultMsg = "Your partner skipped the chat.";
     if (reason === "leave") {

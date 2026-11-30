@@ -20,6 +20,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
   private matchHistory: Map<string, Map<string, number>> = new Map(); // userId -> (partnerId -> timestamp)
   private pendingMatches: Map<string, { matchId: string; payload: string; expiresAt: number }> = new Map();
   private queueStartTimes: Map<string, number> = new Map(); // server-clock queue start time per user
+  private blockSyncedAt: Map<string, number> = new Map();
   private matchingChain: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -78,33 +79,49 @@ export class CampusMatcherDO extends DurableObject<Env> {
   }
 
   /**
-   * Sync persistent blocks involving a specific user from Postgres via Supabase HTTPS
+   * Sync persistent blocks involving a specific user from Postgres via Supabase HTTPS.
+   * Cached per user for 60s and capped at 400ms wait so DB latency never stalls matching.
    */
   private async syncUserBlocksFromDb(userId: string): Promise<void> {
+    const now = Date.now();
+    const lastSync = this.blockSyncedAt.get(userId) || 0;
+    if (now - lastSync < 60_000) {
+      return;
+    }
+    this.blockSyncedAt.set(userId, now);
+
     try {
       const supabase = getSupabaseAdmin(this.env);
       if (!supabase) return;
 
-      const { data: blocks, error } = await supabase
-        .from("user_blocks")
-        .select("blocker_user_id, blocked_user_id")
-        .or(`blocker_user_id.eq.${userId},blocked_user_id.eq.${userId}`);
+      const syncTask = (async () => {
+        const { data: blocks, error } = await supabase
+          .from("user_blocks")
+          .select("blocker_user_id, blocked_user_id")
+          .or(`blocker_user_id.eq.${userId},blocked_user_id.eq.${userId}`);
 
-      if (error || !blocks) return;
+        if (error || !blocks) return;
 
-      let changed = false;
-      for (const b of blocks) {
-        const key = `${b.blocker_user_id}:${b.blocked_user_id}`;
-        if (!this.persistentBlocks.has(key)) {
-          this.persistentBlocks.add(key);
-          this.blockPairs.add(key);
-          changed = true;
+        let changed = false;
+        for (const b of blocks) {
+          const key = `${b.blocker_user_id}:${b.blocked_user_id}`;
+          if (!this.persistentBlocks.has(key)) {
+            this.persistentBlocks.add(key);
+            this.blockPairs.add(key);
+            changed = true;
+          }
         }
-      }
 
-      if (changed) {
-        await this.ctx.storage.put("persisted_blocks", Array.from(this.persistentBlocks));
-      }
+        if (changed) {
+          await this.ctx.storage.put("persisted_blocks", Array.from(this.persistentBlocks));
+        }
+      })();
+
+      this.ctx.waitUntil(syncTask.catch((e) => console.error("Background block sync error:", e)));
+      await Promise.race([
+        syncTask,
+        new Promise<void>((resolve) => setTimeout(resolve, 400)),
+      ]);
     } catch (e) {
       console.error("Error syncing user blocks from DB:", e);
     }
@@ -276,11 +293,10 @@ export class CampusMatcherDO extends DurableObject<Env> {
       // Deliver queue welcome and attempt matching on the next microtask after 101 handshake completes
       queueMicrotask(async () => {
         try {
-          // If this was an automatic background-resume reconnect, check if a match_found was missed while suspended
+          // Check if user already has an active match (e.g. recovered from background or opened on 2nd device)
           const pending = this.pendingMatches.get(userId);
           if (pending) {
-            this.pendingMatches.delete(userId);
-            if (isResumeQueue && pending.expiresAt > Date.now()) {
+            if (pending.expiresAt > Date.now()) {
               try {
                 const roomId = this.env.MATCH_ROOM.idFromName(pending.matchId);
                 const room = this.env.MATCH_ROOM.get(roomId);
@@ -295,6 +311,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
                 }
               } catch {}
             }
+            this.pendingMatches.delete(userId);
           }
 
           if (Date.now() - waitingUser.queuedAt >= SEARCH_TIMEOUT_MS) {
@@ -329,7 +346,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
           if (current && current.userId === userId) {
             await this.tryMatch(userId);
           }
-          await this.syncQueueAlarm();
+          this.ctx.waitUntil(this.syncQueueAlarm());
         } catch (e) {
           console.error("Match error in queueMicrotask:", e);
         }
@@ -453,7 +470,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
           ws.send(JSON.stringify({ type: "queue_left" }));
           ws.close(1000, "Left queue");
         } catch {}
-        await this.syncQueueAlarm();
+        this.ctx.waitUntil(this.syncQueueAlarm());
       } else if (data.type === "update_location") {
         const current = ws.deserializeAttachment() as WaitingUser | null;
         if (current) {
@@ -656,7 +673,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
       console.error("Failed to pre-initialize MatchRoomDO:", err);
     }
 
-    await this.syncQueueAlarm();
+    this.ctx.waitUntil(this.syncQueueAlarm());
 
     const calculatedDistance = Math.round(best.distance);
 

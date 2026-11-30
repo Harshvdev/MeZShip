@@ -114,7 +114,26 @@ export function useChatSocket(
   const pendingAcksRef = useRef<Map<string, any>>(new Map());
   const outboundQueueRef = useRef<Array<{ clientMsgId: string; text: string; replyTo?: MessageReplyInfo }>>([]);
   const outboundReactionsRef = useRef<Array<{ messageId: string; emoji: string }>>([]);
+  const clientIdRef = useRef<string>("");
   const startMatchingRef = useRef<(radius?: number, isResumeQueue?: boolean) => void>(() => {});
+
+  if (!clientIdRef.current && typeof window !== "undefined") {
+    try {
+      const existingTabId = window.sessionStorage.getItem("mezship_client_tab_id");
+      if (existingTabId) {
+        clientIdRef.current = existingTabId;
+      } else {
+        const nextId =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+        window.sessionStorage.setItem("mezship_client_tab_id", nextId);
+        clientIdRef.current = nextId;
+      }
+    } catch {
+      clientIdRef.current = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    }
+  }
 
   chatStateRef.current = chatState;
   partnerLeaveReasonRef.current = partnerLeaveReason;
@@ -395,11 +414,12 @@ export function useChatSocket(
       }
       activeMatchIdRef.current = matchId;
 
+      const clientParam = clientIdRef.current ? `&clientId=${encodeURIComponent(clientIdRef.current)}` : "";
       const wsUrl = `${getWsBaseUrl(`/ws/room/${matchId}`)}?userId=${encodeURIComponent(
         userId || ""
       )}&displayName=${encodeURIComponent(displayName || "")}&matchId=${matchId}&token=${encodeURIComponent(
         token || ""
-      )}`;
+      )}${clientParam}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -564,6 +584,54 @@ export function useChatSocket(
                 }
               }
             }
+          } else if (data.type === "room_history") {
+            const incoming = data.messages || [];
+            if (incoming.length > 0) {
+              setMessages((prev) => {
+                const next = [...prev];
+                for (const h of incoming) {
+                  const existingIdx = next.findIndex(
+                    (m) =>
+                      m.id === h.id ||
+                      (h.clientMsgId &&
+                        (m.clientMsgId === h.clientMsgId || m.id === h.clientMsgId))
+                  );
+                  if (existingIdx !== -1) {
+                    const existing = next[existingIdx];
+                    if (existing.clientMsgId) {
+                      const timer = pendingAcksRef.current.get(existing.clientMsgId);
+                      if (timer) {
+                        clearTimeout(timer);
+                        pendingAcksRef.current.delete(existing.clientMsgId);
+                      }
+                    }
+                    next[existingIdx] = {
+                      ...existing,
+                      id: h.id,
+                      clientMsgId: h.clientMsgId || existing.clientMsgId,
+                      timestamp: h.timestamp,
+                      status: "sent",
+                      replyTo: h.replyTo || existing.replyTo,
+                      reactions: h.reactions || existing.reactions,
+                    };
+                  } else {
+                    next.push({
+                      id: h.id,
+                      clientMsgId: h.clientMsgId,
+                      senderId: h.senderId,
+                      isSelf: h.senderId === userId,
+                      text: h.text,
+                      timestamp: h.timestamp,
+                      status: "sent",
+                      replyTo: h.replyTo,
+                      reactions: h.reactions,
+                    });
+                  }
+                }
+                next.sort((a, b) => a.timestamp - b.timestamp);
+                return next;
+              });
+            }
           } else if (data.type === "partner_connected") {
             setIsReconnecting(false);
             setIsPartnerAway(false);
@@ -660,6 +728,7 @@ export function useChatSocket(
               })
             );
           } else if (data.type === "typing_start") {
+            if (data.senderId === userId) return;
             setInactivityWarningSeconds(null);
             setIsPartnerAway(false);
             setIsPartnerTyping(true);
@@ -668,6 +737,7 @@ export function useChatSocket(
               setIsPartnerTyping(false);
             }, 3000);
           } else if (data.type === "typing_stop") {
+            if (data.senderId === userId) return;
             setIsPartnerTyping(false);
             if (partnerTypingTimeoutRef.current) {
               clearTimeout(partnerTypingTimeoutRef.current);
@@ -1345,7 +1415,10 @@ export function useChatSocket(
         }
         if (token) {
           try {
-            fetch(getApiUrl(`/api/room/${activeMatchIdRef.current}/leave`), {
+            const clientParam = clientIdRef.current
+              ? `?clientId=${encodeURIComponent(clientIdRef.current)}`
+              : "";
+            fetch(getApiUrl(`/api/room/${activeMatchIdRef.current}/leave${clientParam}`), {
               method: "POST",
               keepalive: true,
               headers: {

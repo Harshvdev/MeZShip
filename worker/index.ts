@@ -38,7 +38,12 @@ function invalidateBanCache(userId: string) {
   banCache.delete(userId);
 }
 
-async function checkUserBanCached(userId: string, env: Env, authHeader?: string | null): Promise<{ isBanned: boolean; ban: any }> {
+async function checkUserBanCached(
+  userId: string,
+  env: Env,
+  authHeader?: string | null,
+  ctx?: ExecutionContext
+): Promise<{ isBanned: boolean; ban: any }> {
   const now = Date.now();
   const cached = banCache.get(userId);
   if (cached && cached.expiresAt > now) {
@@ -48,25 +53,39 @@ async function checkUserBanCached(userId: string, env: Env, authHeader?: string 
   try {
     const supabase = getSupabaseClient(env, authHeader);
     if (supabase) {
-      const nowIso = new Date().toISOString();
-      const { data: activeBan, error } = await supabase
-        .from("user_bans")
-        .select("*")
-        .eq("user_id", userId)
-        .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
-        .maybeSingle();
+      const fetchBanPromise = (async () => {
+        const nowIso = new Date().toISOString();
+        const { data: activeBan, error } = await supabase
+          .from("user_bans")
+          .select("*")
+          .eq("user_id", userId)
+          .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+          .maybeSingle();
 
-      if (error) {
-        console.warn("Supabase ban check error:", error);
+        if (error) {
+          console.warn("Supabase ban check error:", error);
+        }
+
+        const isBanned = Boolean(activeBan);
+        const result = { isBanned, ban: activeBan || null };
+        banCache.set(userId, {
+          ...result,
+          expiresAt: Date.now() + (isBanned ? 15000 : 60000), // Cache not-banned for 60s, banned for 15s
+        });
+        return result;
+      })();
+
+      if (ctx) {
+        ctx.waitUntil(fetchBanPromise.catch(() => {}));
+        const timeoutPromise = new Promise<null>((resolve) =>
+          setTimeout(() => resolve(null), 450)
+        );
+        const raced = await Promise.race([fetchBanPromise, timeoutPromise]);
+        if (raced) return raced;
+        return { isBanned: cached ? cached.isBanned : false, ban: cached ? cached.ban : null };
       }
 
-      const isBanned = Boolean(activeBan);
-      banCache.set(userId, {
-        isBanned,
-        ban: activeBan || null,
-        expiresAt: now + (isBanned ? 15000 : 60000), // Cache not-banned for 60s, banned for 15s
-      });
-      return { isBanned, ban: activeBan || null };
+      return await fetchBanPromise;
     }
   } catch (err) {
     console.warn("User ban check skipped/failed:", err);
@@ -94,8 +113,8 @@ export default {
           return new Response("Unauthorized", { status: 401 });
         }
 
-        // Fast cached ban check before allowing WebSocket connections
-        const banStatus = await checkUserBanCached(authUser.userId, env);
+        // Fast cached ban check before allowing WebSocket connections (non-blocking past 450ms)
+        const banStatus = await checkUserBanCached(authUser.userId, env, authHeader, ctx);
         if (banStatus.isBanned) {
           return new Response("Account is currently suspended", { status: 403 });
         }
@@ -626,6 +645,7 @@ export default {
 
       const matchId = url.pathname.slice("/api/room/".length, -"/leave".length);
       if (!matchId) return errorResponse("Missing matchId", 400);
+      const clientId = url.searchParams.get("clientId") || "";
 
       try {
         const roomId = env.MATCH_ROOM.idFromName(matchId);
@@ -634,7 +654,11 @@ export default {
           new Request("https://internal/end_room", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ reason: "disconnect", initiatorId: authUser.userId }),
+            body: JSON.stringify({
+              reason: "unload",
+              initiatorId: authUser.userId,
+              ...(clientId ? { clientId } : {}),
+            }),
           })
         );
         return jsonResponse({ success: true });
