@@ -47,7 +47,7 @@
     "prisma": "^6.3.1",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
-    "wrangler": "^3.109.1"
+    "wrangler": "4"
   },
   "prisma": {
     "seed": "bun prisma/seed.ts"
