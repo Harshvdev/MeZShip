@@ -168,6 +168,11 @@ export function LocationModal({
                     <span className="text-paper truncate max-w-[220px]">{locationName}</span>
                   </div>
                 )}
+                {accuracy !== null && accuracy >= 5000 && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5 leading-snug">
+                    Approximate IP-based fix (~{Math.round(accuracy / 1000)} km). Widen your radius or allow browser GPS if peers nearby are outside range.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="p-3 rounded-lg bg-alert/10 border border-alert/30 text-alert text-xs space-y-2">

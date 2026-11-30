@@ -30,6 +30,7 @@ export function useGeolocation() {
   const [location, setLocation] = useState<GeoLocationState>(initialLocationState);
   const isAcquiringRef = useRef(false);
   const lastAcquiredTimeRef = useRef<number>(0);
+  const latestBrowserFixAtRef = useRef<number>(0);
 
   const saveToCache = (lat: number, lng: number, accuracy: number | null, locationName: string) => {
     try {
@@ -89,10 +90,20 @@ export function useGeolocation() {
       if (typeof window === "undefined") return;
       if (isAcquiringRef.current && !forceFresh) return;
 
+      const requestStartedAt = Date.now();
       isAcquiringRef.current = true;
-      setLocation((prev) => ({ ...prev, loading: true, error: null }));
+      setLocation((prev) => ({ ...prev, loading: prev.lat === null, error: null }));
+
+      let settledFromBrowser = false;
+      const fastIpTimer = setTimeout(async () => {
+        if (settledFromBrowser || latestBrowserFixAtRef.current >= requestStartedAt) return;
+        await fetchIpFallback();
+      }, 1200);
 
       const handleSuccess = (position: GeolocationPosition, sourceName: string) => {
+        settledFromBrowser = true;
+        clearTimeout(fastIpTimer);
+        latestBrowserFixAtRef.current = Date.now();
         isAcquiringRef.current = false;
         const lat = position.coords.latitude;
         const lng = position.coords.longitude;
@@ -113,6 +124,7 @@ export function useGeolocation() {
       };
 
       if (!navigator.geolocation) {
+        clearTimeout(fastIpTimer);
         // Device/browser lacks navigator.geolocation API -> Fallback directly to Edge IP
         fetchIpFallback().then((success) => {
           isAcquiringRef.current = false;
@@ -131,12 +143,14 @@ export function useGeolocation() {
         return;
       }
 
-      // Tier 1: Try High Accuracy GPS / Sensor (6s probe)
+      // Tier 1: Try High Accuracy GPS / Sensor (3.5s probe)
       navigator.geolocation.getCurrentPosition(
         (pos) => handleSuccess(pos, "GPS / High-Accuracy Sensor"),
         (err) => {
           // Explicit permission denied by user (code 1)
           if (err.code === 1 /* PERMISSION_DENIED */) {
+            settledFromBrowser = true;
+            clearTimeout(fastIpTimer);
             isAcquiringRef.current = false;
             console.warn("Geolocation permission explicitly denied:", err.message);
             setLocation({
@@ -156,6 +170,8 @@ export function useGeolocation() {
           navigator.geolocation.getCurrentPosition(
             (pos2) => handleSuccess(pos2, "Network / Wi-Fi Geolocation"),
             async (err2) => {
+              settledFromBrowser = true;
+              clearTimeout(fastIpTimer);
               if (err2.code === 1 /* PERMISSION_DENIED */) {
                 isAcquiringRef.current = false;
                 setLocation({
@@ -189,14 +205,14 @@ export function useGeolocation() {
             },
             {
               enableHighAccuracy: false,
-              timeout: 10000,
+              timeout: 4500,
               maximumAge: forceFresh ? 0 : 300000, // 5 min cache
             }
           );
         },
         {
           enableHighAccuracy: true,
-          timeout: 6000,
+          timeout: 3500,
           maximumAge: forceFresh ? 0 : 30000,
         }
       );

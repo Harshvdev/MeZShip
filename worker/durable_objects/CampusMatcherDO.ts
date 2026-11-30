@@ -120,7 +120,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
       this.ctx.waitUntil(syncTask.catch((e) => console.error("Background block sync error:", e)));
       await Promise.race([
         syncTask,
-        new Promise<void>((resolve) => setTimeout(resolve, 400)),
+        new Promise<void>((resolve) => setTimeout(resolve, 120)),
       ]);
     } catch (e) {
       console.error("Error syncing user blocks from DB:", e);
@@ -260,7 +260,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
             previousQueuedAt = prevAtt.queuedAt;
           }
           existingWs.serializeAttachment(null);
-          existingWs.close(1000, "Replaced by newer queue connection");
+          existingWs.close(4001, "Replaced by newer queue connection");
         } catch {}
       }
 

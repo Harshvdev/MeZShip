@@ -331,7 +331,7 @@ export function useChatSocket(
           console.warn("Ping send error:", e);
         }
       }
-    }, 15000);
+    }, 8000);
 
     if (watchdogIntervalRef.current) clearInterval(watchdogIntervalRef.current);
     watchdogIntervalRef.current = setInterval(() => {
@@ -341,14 +341,14 @@ export function useChatSocket(
           lastHeartbeatResponseRef.current = Date.now();
           return;
         }
-        if (Date.now() - lastHeartbeatResponseRef.current > 25000) {
-          console.warn("WebSocket watchdog timeout: no traffic in 25s. Reconnecting...");
+        if (Date.now() - lastHeartbeatResponseRef.current > 15000) {
+          console.warn("WebSocket watchdog timeout: no traffic in 15s. Reconnecting...");
           try {
             ws.close();
           } catch {}
         }
       }
-    }, 4000);
+    }, 2000);
   }, []);
 
   const sendTyping = useCallback(
@@ -497,7 +497,7 @@ export function useChatSocket(
             startMatchingRef.current(currentRadiusRef.current, true);
           }
         }
-      }, 8000);
+      }, 4500);
 
       ws.onopen = () => {
         didOpen = true;
@@ -926,7 +926,21 @@ export function useChatSocket(
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
+      const queueHandshakeWatchdog = setTimeout(() => {
+        if (
+          ws === wsRef.current &&
+          ws.readyState !== WebSocket.OPEN &&
+          chatStateRef.current === "SEARCHING" &&
+          typeof document !== "undefined" &&
+          document.visibilityState !== "hidden"
+        ) {
+          console.warn("Queue WebSocket handshake timed out. Retrying...");
+          startMatchingRef.current(currentRadiusRef.current, true);
+        }
+      }, 4500);
+
       ws.onopen = () => {
+        clearTimeout(queueHandshakeWatchdog);
         startHeartbeat(ws);
       };
 
@@ -1003,8 +1017,19 @@ export function useChatSocket(
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
+        clearTimeout(queueHandshakeWatchdog);
         if (isManualReconnectingRef.current) {
+          return;
+        }
+        if (event.code === 4001) {
+          if (searchTimeoutTimerRef.current) {
+            clearTimeout(searchTimeoutTimerRef.current);
+            searchTimeoutTimerRef.current = null;
+          }
+          searchStartedAtRef.current = null;
+          setChatState("IDLE");
+          setStatusMessage("Search started on another tab or device.");
           return;
         }
         if (chatStateRef.current === "SEARCHING") {
@@ -1023,6 +1048,7 @@ export function useChatSocket(
       };
 
       ws.onerror = () => {
+        clearTimeout(queueHandshakeWatchdog);
         if (isManualReconnectingRef.current) {
           return;
         }

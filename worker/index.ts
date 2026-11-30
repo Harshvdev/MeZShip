@@ -70,7 +70,7 @@ async function checkUserBanCached(
         const result = { isBanned, ban: activeBan || null };
         banCache.set(userId, {
           ...result,
-          expiresAt: Date.now() + (isBanned ? 15000 : 60000), // Cache not-banned for 60s, banned for 15s
+          expiresAt: Date.now() + (isBanned ? 15000 : 300_000), // Cache not-banned for 5m, banned for 15s
         });
         return result;
       })();
@@ -78,7 +78,7 @@ async function checkUserBanCached(
       if (ctx) {
         ctx.waitUntil(fetchBanPromise.catch(() => {}));
         const timeoutPromise = new Promise<null>((resolve) =>
-          setTimeout(() => resolve(null), 450)
+          setTimeout(() => resolve(null), 200)
         );
         const raced = await Promise.race([fetchBanPromise, timeoutPromise]);
         if (raced) return raced;

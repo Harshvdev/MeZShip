@@ -81,7 +81,7 @@ export async function verifySupabaseToken(
             algorithms: ["ES256", "RS256"],
           });
           const timeoutPromise = new Promise<null>((_, reject) =>
-            setTimeout(() => reject(new Error("JWKS verify timeout")), 1200)
+            setTimeout(() => reject(new Error("JWKS verify timeout")), 800)
           );
           const result = (await Promise.race([verifyPromise, timeoutPromise])) as any;
           if (result && result.payload && result.payload.sub) {
@@ -133,10 +133,10 @@ export async function verifySupabaseToken(
     }
 
     if (verifiedUser) {
-      // Cache verified token in memory for fast repeat lookups (up to 60s)
+      // Cache verified token in memory for fast repeat lookups (up to 5m)
       tokenVerificationCache.set(token, {
         user: verifiedUser,
-        expiresAt: now + 60000,
+        expiresAt: now + 300_000,
       });
       return verifiedUser;
     }
