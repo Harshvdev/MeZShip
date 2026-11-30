@@ -52,6 +52,11 @@ function toggleEmojiInReactions(
   return current;
 }
 
+// Automatically end matchmaking search after 2 minutes without a match
+const SEARCH_TIMEOUT_MS = 120_000;
+const SEARCH_TIMEOUT_MESSAGE =
+  "No nearby match found within 2 minutes. Try widening your radius or searching again.";
+
 export interface PartnerInfo {
   userId: string;
   displayName: string;
@@ -72,12 +77,16 @@ export function useChatSocket(
   const [partner, setPartner] = useState<PartnerInfo | null>(null);
   const [currentMatchId, setCurrentMatchId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
-  const [partnerLeaveReason, setPartnerLeaveReason] = useState<"skip" | "leave" | "disconnect" | null>(null);
+  const [partnerLeaveReason, setPartnerLeaveReason] = useState<
+    "skip" | "leave" | "disconnect" | "inactivity" | null
+  >(null);
   const [queueCount, setQueueCount] = useState<number>(0);
   const [onlineCount, setOnlineCount] = useState<number>(0);
   const [isPartnerTyping, setIsPartnerTyping] = useState<boolean>(false);
   const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
   const [isPartnerAway, setIsPartnerAway] = useState<boolean>(false);
+  const [isSearchTimedOut, setIsSearchTimedOut] = useState<boolean>(false);
+  const [inactivityWarningSeconds, setInactivityWarningSeconds] = useState<number | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const currentRadiusRef = useRef<number>(5000);
@@ -85,9 +94,13 @@ export function useChatSocket(
   const userLngRef = useRef<number | null>(userLng);
   const activeMatchIdRef = useRef<string | null>(null);
   const chatStateRef = useRef<ChatState>(chatState);
-  const partnerLeaveReasonRef = useRef<"skip" | "leave" | "disconnect" | null>(partnerLeaveReason);
+  const partnerLeaveReasonRef = useRef<
+    "skip" | "leave" | "disconnect" | "inactivity" | null
+  >(partnerLeaveReason);
   const autoReconnectTimerRef = useRef<any>(null);
   const roomResumeTimerRef = useRef<any>(null);
+  const searchStartedAtRef = useRef<number | null>(null);
+  const searchTimeoutTimerRef = useRef<any>(null);
   const roomReconnectAttemptsRef = useRef<number>(0);
   const handshakeRejectCountRef = useRef<number>(0);
   const isManualReconnectingRef = useRef<boolean>(false);
@@ -240,6 +253,10 @@ export function useChatSocket(
       clearTimeout(roomResumeTimerRef.current);
       roomResumeTimerRef.current = null;
     }
+    if (searchTimeoutTimerRef.current) {
+      clearTimeout(searchTimeoutTimerRef.current);
+      searchTimeoutTimerRef.current = null;
+    }
     if (partnerTypingTimeoutRef.current) {
       clearTimeout(partnerTypingTimeoutRef.current);
       partnerTypingTimeoutRef.current = null;
@@ -265,6 +282,23 @@ export function useChatSocket(
       wsRef.current = null;
     }
   }, []);
+
+  const handleSearchTimeout = useCallback(
+    (msg = SEARCH_TIMEOUT_MESSAGE) => {
+      if (searchTimeoutTimerRef.current) {
+        clearTimeout(searchTimeoutTimerRef.current);
+        searchTimeoutTimerRef.current = null;
+      }
+      searchStartedAtRef.current = null;
+      isManualReconnectingRef.current = true;
+      closeCurrentSocket();
+      isManualReconnectingRef.current = false;
+      setIsSearchTimedOut(true);
+      setChatState("IDLE");
+      setStatusMessage(msg);
+    },
+    [closeCurrentSocket]
+  );
 
   const startHeartbeat = useCallback((ws: WebSocket) => {
     lastHeartbeatResponseRef.current = Date.now();
@@ -305,6 +339,7 @@ export function useChatSocket(
       }
 
       if (typing) {
+        setInactivityWarningSeconds(null);
         const now = Date.now();
         // Send typing_start immediately or if last pulse was > 1800ms ago
         if (!isClientTypingRef.current || now - lastTypingSentRef.current > 1800) {
@@ -352,6 +387,8 @@ export function useChatSocket(
         handshakeRejectCountRef.current = 0;
         setIsReconnecting(false);
         setIsPartnerAway(false);
+        setInactivityWarningSeconds(null);
+        setIsSearchTimedOut(false);
         outboundReactionsRef.current = [];
       } else {
         setIsReconnecting(true);
@@ -369,13 +406,14 @@ export function useChatSocket(
       let didOpen = false;
       let handledTerminalClose = false;
 
-      const markSessionEnded = (reason: "skip" | "leave" | "disconnect", msg: string) => {
+      const markSessionEnded = (reason: "skip" | "leave" | "disconnect" | "inactivity", msg: string) => {
         if (handledTerminalClose) return;
         handledTerminalClose = true;
         outboundQueueRef.current = [];
         outboundReactionsRef.current = [];
         setIsReconnecting(false);
         setIsPartnerAway(false);
+        setInactivityWarningSeconds(null);
         setPartnerLeaveReason(reason);
         setChatState("PARTNER_SKIPPED");
         setStatusMessage(msg);
@@ -535,7 +573,10 @@ export function useChatSocket(
             if (data.status === "online") {
               setIsReconnecting(false);
             }
+          } else if (data.type === "inactivity_warning") {
+            setInactivityWarningSeconds(data.remainingSeconds);
           } else if (data.type === "message") {
+            setInactivityWarningSeconds(null);
             if (data.senderId !== userId) {
               setIsPartnerAway(false);
             }
@@ -607,6 +648,7 @@ export function useChatSocket(
               )
             );
           } else if (data.type === "reaction") {
+            setInactivityWarningSeconds(null);
             const { messageId, emoji, senderId } = data;
             setMessages((prev) =>
               prev.map((msg) => {
@@ -618,6 +660,7 @@ export function useChatSocket(
               })
             );
           } else if (data.type === "typing_start") {
+            setInactivityWarningSeconds(null);
             setIsPartnerAway(false);
             setIsPartnerTyping(true);
             if (partnerTypingTimeoutRef.current) clearTimeout(partnerTypingTimeoutRef.current);
@@ -646,6 +689,8 @@ export function useChatSocket(
                 ? "Partner left the chat."
                 : reason === "disconnect"
                 ? "Partner disconnected."
+                : reason === "inactivity"
+                ? "Chat ended after 3 minutes of inactivity."
                 : "Partner skipped. Searching for next match...";
             markSessionEnded(reason, msg);
 
@@ -756,6 +801,17 @@ export function useChatSocket(
         return;
       }
 
+      if (!isResumeQueue || !searchStartedAtRef.current) {
+        searchStartedAtRef.current = Date.now();
+        setIsSearchTimedOut(false);
+      }
+
+      const remainingSearchMs = SEARCH_TIMEOUT_MS - (Date.now() - searchStartedAtRef.current);
+      if (remainingSearchMs <= 0) {
+        handleSearchTimeout();
+        return;
+      }
+
       if (autoReconnectTimerRef.current) {
         clearTimeout(autoReconnectTimerRef.current);
         autoReconnectTimerRef.current = null;
@@ -765,12 +821,19 @@ export function useChatSocket(
       closeCurrentSocket();
       isManualReconnectingRef.current = false;
 
+      searchTimeoutTimerRef.current = setTimeout(() => {
+        if (chatStateRef.current === "SEARCHING") {
+          handleSearchTimeout();
+        }
+      }, remainingSearchMs);
+
       currentRadiusRef.current = radius;
       outboundQueueRef.current = [];
       outboundReactionsRef.current = [];
       activeMatchIdRef.current = null;
       setIsReconnecting(false);
       setIsPartnerAway(false);
+      setInactivityWarningSeconds(null);
       setMessages([]);
       setPartner(null);
       setCurrentMatchId(null);
@@ -783,12 +846,13 @@ export function useChatSocket(
       const excludeIds = Array.from(sessionReportedUsersRef.current).filter(Boolean);
       const excludeParam = excludeIds.length > 0 ? `&excludeUserIds=${encodeURIComponent(excludeIds.join(","))}` : "";
       const resumeParam = isResumeQueue ? "&resumeQueue=1" : "";
+      const queuedAtParam = `&queuedAt=${searchStartedAtRef.current}`;
 
       const wsUrl = `${getWsBaseUrl("/ws/queue")}?userId=${encodeURIComponent(
         userId
       )}&displayName=${encodeURIComponent(
         displayName || "Anonymous"
-      )}&lat=${latToSend}&lng=${lngToSend}&radius=${radius}&token=${encodeURIComponent(token || "")}${excludeParam}${resumeParam}`;
+      )}&lat=${latToSend}&lng=${lngToSend}&radius=${radius}&token=${encodeURIComponent(token || "")}${excludeParam}${resumeParam}${queuedAtParam}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -805,6 +869,12 @@ export function useChatSocket(
           if (data.type === "pong") return;
 
           if (data.type === "match_found") {
+            if (searchTimeoutTimerRef.current) {
+              clearTimeout(searchTimeoutTimerRef.current);
+              searchTimeoutTimerRef.current = null;
+            }
+            searchStartedAtRef.current = null;
+            setIsSearchTimedOut(false);
             const partnerId = data.partner?.userId;
 
             // Clear any lingering reconnect timer
@@ -856,6 +926,8 @@ export function useChatSocket(
             if (typeof data.onlineCount === "number") {
               setOnlineCount(data.onlineCount);
             }
+          } else if (data.type === "search_timeout") {
+            handleSearchTimeout(data.message);
           }
         } catch (e) {
           console.error("Queue WS Parse error:", e);
@@ -903,7 +975,7 @@ export function useChatSocket(
         setStatusMessage("Connection failed. Check worker server.");
       };
     },
-    [userId, displayName, token, userLat, userLng, closeCurrentSocket, connectToRoom, startHeartbeat]
+    [userId, displayName, token, userLat, userLng, closeCurrentSocket, connectToRoom, startHeartbeat, handleSearchTimeout]
   );
 
   startMatchingRef.current = startMatching;
@@ -912,6 +984,8 @@ export function useChatSocket(
     (text: string, replyTo?: MessageReplyInfo) => {
       const trimmed = text.trim();
       if (!trimmed || chatStateRef.current !== "MATCHED" || partnerLeaveReasonRef.current) return;
+
+      setInactivityWarningSeconds(null);
 
       const clientMsgId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const now = Date.now();
@@ -1012,6 +1086,10 @@ export function useChatSocket(
       clearTimeout(roomResumeTimerRef.current);
       roomResumeTimerRef.current = null;
     }
+    if (searchTimeoutTimerRef.current) {
+      clearTimeout(searchTimeoutTimerRef.current);
+      searchTimeoutTimerRef.current = null;
+    }
     if (activeMatchIdRef.current) {
       updateMatchLogEnd(activeMatchIdRef.current, "self_skip");
     }
@@ -1035,6 +1113,10 @@ export function useChatSocket(
       clearTimeout(roomResumeTimerRef.current);
       roomResumeTimerRef.current = null;
     }
+    if (searchTimeoutTimerRef.current) {
+      clearTimeout(searchTimeoutTimerRef.current);
+      searchTimeoutTimerRef.current = null;
+    }
     if (activeMatchIdRef.current) {
       updateMatchLogEnd(activeMatchIdRef.current, "self_leave");
     }
@@ -1050,9 +1132,12 @@ export function useChatSocket(
     isManualReconnectingRef.current = false;
     outboundQueueRef.current = [];
     outboundReactionsRef.current = [];
+    searchStartedAtRef.current = null;
     activeMatchIdRef.current = null;
     setIsReconnecting(false);
     setIsPartnerAway(false);
+    setIsSearchTimedOut(false);
+    setInactivityWarningSeconds(null);
     setChatState("IDLE");
     setMessages([]);
     setPartner(null);
@@ -1206,6 +1291,8 @@ export function useChatSocket(
         return;
       }
 
+      setInactivityWarningSeconds(null);
+
       // Optimistically update local message state
       setMessages((prev) =>
         prev.map((msg) => {
@@ -1305,6 +1392,13 @@ export function useChatSocket(
       }
 
       if (chatStateRef.current === "SEARCHING") {
+        if (
+          searchStartedAtRef.current &&
+          Date.now() - searchStartedAtRef.current >= SEARCH_TIMEOUT_MS
+        ) {
+          handleSearchTimeout();
+          return;
+        }
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
           try {
             wsRef.current.send(JSON.stringify({ type: "ping" }));
@@ -1328,7 +1422,15 @@ export function useChatSocket(
       window.removeEventListener("focus", handleNetworkOrVisibilityResume);
       document.removeEventListener("visibilitychange", handleNetworkOrVisibilityResume);
     };
-  }, [connectToRoom, startMatching]);
+  }, [connectToRoom, startMatching, handleSearchTimeout]);
+
+  useEffect(() => {
+    if (inactivityWarningSeconds === null || inactivityWarningSeconds <= 0) return;
+    const id = setTimeout(() => {
+      setInactivityWarningSeconds((prev) => (prev !== null && prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearTimeout(id);
+  }, [inactivityWarningSeconds]);
 
   useEffect(() => {
     return () => {
@@ -1348,6 +1450,8 @@ export function useChatSocket(
     isPartnerTyping,
     isReconnecting,
     isPartnerAway,
+    isSearchTimedOut,
+    inactivityWarningSeconds,
     setOnlineCount,
     startMatching,
     sendMessage,

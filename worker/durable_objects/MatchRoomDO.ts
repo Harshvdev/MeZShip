@@ -5,13 +5,15 @@ interface MessageRateBucket {
   timestamps: number[];
 }
 
-type EndReason = "skip" | "leave" | "disconnect";
+type EndReason = "skip" | "leave" | "disconnect" | "inactivity";
 
 interface MatchContext {
   matchId: string;
   userA: string;
   userB: string;
   createdAt: number;
+  lastActivityAt?: number;
+  inactivityWarned?: boolean;
   endedAt: number | null;
   endReason?: EndReason;
 }
@@ -30,6 +32,9 @@ interface SocketAttachment {
 
 // Grace period before treating a mobile background/network drop as a permanent disconnect (45 seconds)
 const DISCONNECT_GRACE_MS = 45_000;
+// Automatically warn at 2m30s and close chat after 3m00s of no messages, reactions, or typing
+const INACTIVITY_WARNING_MS = 150_000;
+const INACTIVITY_TIMEOUT_MS = 180_000;
 const MAX_PENDING_MESSAGES = 30;
 const MAX_RECENT_ACKS = 20;
 
@@ -82,23 +87,55 @@ export class MatchRoomDO extends DurableObject<Env> {
     return (await this.ctx.storage.get<Record<string, number>>("disconnectGrace")) || {};
   }
 
-  private async syncGraceAlarm(grace: Record<string, number>): Promise<void> {
-    const keys = Object.keys(grace);
-    if (keys.length === 0) {
+  private async syncRoomAlarm(graceOverride?: Record<string, number>): Promise<void> {
+    const matchCtx = await this.getMatchContext();
+    const grace = graceOverride ?? (await this.getDisconnectGrace());
+    const graceKeys = Object.keys(grace);
+
+    if (graceKeys.length === 0) {
+      await this.ctx.storage.delete("disconnectGrace");
+    } else {
+      await this.ctx.storage.put("disconnectGrace", grace);
+    }
+
+    if (!matchCtx || matchCtx.endedAt !== null) {
       await this.ctx.storage.delete("disconnectGrace");
       await this.ctx.storage.deleteAlarm();
       return;
     }
-    await this.ctx.storage.put("disconnectGrace", grace);
-    const earliest = Math.min(...Object.values(grace));
-    await this.ctx.storage.setAlarm(earliest);
+
+    const deadlines: number[] = Object.values(grace);
+    const lastActivity = matchCtx.lastActivityAt || matchCtx.createdAt;
+    const inactivityDeadline = matchCtx.inactivityWarned
+      ? lastActivity + INACTIVITY_TIMEOUT_MS
+      : lastActivity + INACTIVITY_WARNING_MS;
+    deadlines.push(inactivityDeadline);
+
+    await this.ctx.storage.setAlarm(Math.min(...deadlines));
+  }
+
+  private async touchActivity(forceImmediate = false): Promise<void> {
+    const matchCtx = await this.getMatchContext();
+    if (!matchCtx || matchCtx.endedAt !== null) return;
+
+    const now = Date.now();
+    const prevActivity = matchCtx.lastActivityAt || matchCtx.createdAt;
+    if (!forceImmediate && !matchCtx.inactivityWarned && now - prevActivity < 10_000) {
+      return;
+    }
+
+    matchCtx.lastActivityAt = now;
+    matchCtx.inactivityWarned = false;
+    this.matchContext = matchCtx;
+    await this.ctx.storage.put("matchContext", matchCtx);
+    await this.syncRoomAlarm();
   }
 
   private async clearUserGrace(userId: string): Promise<void> {
     const grace = await this.getDisconnectGrace();
     if (userId in grace) {
       delete grace[userId];
-      await this.syncGraceAlarm(grace);
+      await this.syncRoomAlarm(grace);
     }
   }
 
@@ -121,15 +158,18 @@ export class MatchRoomDO extends DurableObject<Env> {
         const body: { matchId: string; userA: string; userB: string } = await request.json();
         let matchCtx = await this.getMatchContext();
         if (!matchCtx) {
+          const now = Date.now();
           matchCtx = {
             matchId: body.matchId,
             userA: body.userA,
             userB: body.userB,
-            createdAt: Date.now(),
+            createdAt: now,
+            lastActivityAt: now,
             endedAt: null,
           };
           this.matchContext = matchCtx;
           await this.ctx.storage.put("matchContext", matchCtx);
+          await this.syncRoomAlarm();
         }
         return new Response(JSON.stringify({ success: true, matchContext: this.matchContext }), {
           status: 200,
@@ -154,11 +194,13 @@ export class MatchRoomDO extends DurableObject<Env> {
 
       // Check participant authorization & enforce strict 2-user capacity
       if (!matchCtx) {
+        const now = Date.now();
         matchCtx = {
           matchId,
           userA: userId,
           userB: "",
-          createdAt: Date.now(),
+          createdAt: now,
+          lastActivityAt: now,
           endedAt: null,
         };
         this.matchContext = matchCtx;
@@ -192,8 +234,9 @@ export class MatchRoomDO extends DurableObject<Env> {
         return new Response(null, { status: 101, webSocket: client });
       }
 
-      // Clear any pending background-disconnect grace timer for this returning user
+      // Clear any pending background-disconnect grace timer for this returning user & ensure inactivity alarm is armed
       await this.clearUserGrace(userId);
+      await this.syncRoomAlarm();
 
       // Deduplicate active sockets for this user in this room (close any older socket for this user)
       const existingSockets = this.ctx.getWebSockets(userId);
@@ -278,6 +321,15 @@ export class MatchRoomDO extends DurableObject<Env> {
               message: "You are now chatting! Say hello.",
             });
           }
+
+          if (matchCtx.inactivityWarned) {
+            const lastActivity = matchCtx.lastActivityAt || matchCtx.createdAt;
+            const remainingSeconds = Math.max(
+              1,
+              Math.ceil((lastActivity + INACTIVITY_TIMEOUT_MS - Date.now()) / 1000)
+            );
+            server.send(JSON.stringify({ type: "inactivity_warning", remainingSeconds }));
+          }
         } catch (e) {
           console.error("Partner connected broadcast error:", e);
         }
@@ -348,7 +400,7 @@ export class MatchRoomDO extends DurableObject<Env> {
           matchCtx.endReason = reason;
           await this.ctx.storage.put("matchContext", matchCtx);
         }
-        await this.syncGraceAlarm({});
+        await this.syncRoomAlarm({});
         await this.setPendingMessages([]);
         await this.ctx.storage.delete("recentAcks");
 
@@ -378,7 +430,7 @@ export class MatchRoomDO extends DurableObject<Env> {
     const grace = await this.getDisconnectGrace();
 
     if (!matchCtx || matchCtx.endedAt !== null) {
-      await this.syncGraceAlarm({});
+      await this.syncRoomAlarm({});
       await this.setPendingMessages([]);
       return;
     }
@@ -404,7 +456,27 @@ export class MatchRoomDO extends DurableObject<Env> {
       return;
     }
 
-    await this.syncGraceAlarm(remainingGrace);
+    const lastActivity = matchCtx.lastActivityAt || matchCtx.createdAt;
+    if (now >= lastActivity + INACTIVITY_TIMEOUT_MS) {
+      await this.endSessionForInactivity();
+      return;
+    }
+
+    if (!matchCtx.inactivityWarned && now >= lastActivity + INACTIVITY_WARNING_MS) {
+      matchCtx.inactivityWarned = true;
+      this.matchContext = matchCtx;
+      await this.ctx.storage.put("matchContext", matchCtx);
+      const remainingSeconds = Math.max(
+        1,
+        Math.ceil((lastActivity + INACTIVITY_TIMEOUT_MS - now) / 1000)
+      );
+      this.broadcast({
+        type: "inactivity_warning",
+        remainingSeconds,
+      });
+    }
+
+    await this.syncRoomAlarm(remainingGrace);
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
@@ -480,6 +552,7 @@ export class MatchRoomDO extends DurableObject<Env> {
 
         const msgId = `msg_${crypto.randomUUID()}`;
         const now = Date.now();
+        await this.touchActivity(true);
 
         // Parse & validate optional replyTo payload
         let replyTo: { id: string; senderId: string; senderName?: string; text: string } | undefined = undefined;
@@ -555,6 +628,7 @@ export class MatchRoomDO extends DurableObject<Env> {
         const messageId = String(data.messageId || "").trim();
         const emoji = String(data.emoji || "").trim();
         if (!messageId || !emoji) return;
+        await this.touchActivity(true);
 
         const payload = JSON.stringify({
           type: "reaction",
@@ -589,6 +663,9 @@ export class MatchRoomDO extends DurableObject<Env> {
           await this.setPendingMessages(existing);
         }
       } else if (data.type === "typing_start" || data.type === "typing_stop") {
+        if (data.type === "typing_start") {
+          await this.touchActivity(false);
+        }
         const payload = JSON.stringify({
           type: data.type,
           senderId,
@@ -648,7 +725,7 @@ export class MatchRoomDO extends DurableObject<Env> {
     // Hold the room open during DISCONNECT_GRACE_MS so mobile users pressing Home / switching apps can resume seamlessly
     const grace = await this.getDisconnectGrace();
     grace[userId] = Date.now() + DISCONNECT_GRACE_MS;
-    await this.syncGraceAlarm(grace);
+    await this.syncRoomAlarm(grace);
 
     // Let the other participant know partner is temporarily away/reconnecting
     const awayPayload = JSON.stringify({ type: "partner_status", status: "away" });
@@ -663,19 +740,48 @@ export class MatchRoomDO extends DurableObject<Env> {
     }
   }
 
-  private async endSessionForDisconnect(disconnectedUserId: string) {
+  private async endSessionForInactivity() {
     const matchCtx = await this.getMatchContext();
     if (matchCtx && !matchCtx.endedAt) {
       matchCtx.endedAt = Date.now();
-      matchCtx.endReason = "disconnect";
+      matchCtx.endReason = "inactivity";
+      this.matchContext = matchCtx;
       try {
         await this.ctx.storage.put("matchContext", matchCtx);
       } catch {}
     }
 
-    await this.syncGraceAlarm({});
+    await this.syncRoomAlarm({});
     await this.setPendingMessages([]);
     await this.ctx.storage.delete("recentAcks");
+
+    this.broadcast({
+      type: "partner_skipped",
+      reason: "inactivity",
+      message: "Chat ended after 3 minutes of inactivity.",
+    });
+
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.serializeAttachment(null);
+        socket.close(1000, "Inactivity timeout");
+      } catch {}
+    }
+  }
+
+  private async endSessionForDisconnect(disconnectedUserId: string) {
+    const matchCtx = await this.getMatchContext();
+    if (matchCtx && !matchCtx.endedAt) {
+      matchCtx.endedAt = Date.now();
+      matchCtx.endReason = "disconnect";
+      this.matchContext = matchCtx;
+      try {
+        await this.ctx.storage.put("matchContext", matchCtx);
+      } catch {}
+    }
+
+    await this.syncRoomAlarm({});
+    await this.setPendingMessages([]);
     await this.ctx.storage.delete("recentAcks");
 
     const payload = JSON.stringify({
@@ -702,12 +808,13 @@ export class MatchRoomDO extends DurableObject<Env> {
     if (matchCtx && !matchCtx.endedAt) {
       matchCtx.endedAt = Date.now();
       matchCtx.endReason = reason;
+      this.matchContext = matchCtx;
       try {
         await this.ctx.storage.put("matchContext", matchCtx);
       } catch {}
     }
 
-    await this.syncGraceAlarm({});
+    await this.syncRoomAlarm({});
     await this.setPendingMessages([]);
     await this.ctx.storage.delete("recentAcks");
 

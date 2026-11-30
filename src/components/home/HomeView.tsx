@@ -70,6 +70,8 @@ export function HomeView() {
     isPartnerTyping,
     isReconnecting,
     isPartnerAway,
+    isSearchTimedOut,
+    inactivityWarningSeconds,
     setOnlineCount,
     startMatching,
     sendMessage,
@@ -323,6 +325,7 @@ export function HomeView() {
                 isPartnerTyping={isPartnerTyping}
                 isReconnecting={isReconnecting}
                 isPartnerAway={isPartnerAway}
+                inactivityWarningSeconds={inactivityWarningSeconds}
                 onTypingChange={sendTyping}
                 onToggleReaction={toggleReaction}
                 onSendMessage={sendMessage}
@@ -343,6 +346,8 @@ export function HomeView() {
             onCancel={handleCancelSearch}
             onBackHome={handleBackHome}
             isPartnerSkipped={chatState === "PARTNER_SKIPPED"}
+            isSearchTimedOut={isSearchTimedOut}
+            endReason={partnerLeaveReason}
           />
         ) : (
           /* IDLE / LANDING VIEW */

@@ -11,6 +11,8 @@ interface SearchingPanelProps {
   onCancel: () => void;
   onBackHome: () => void;
   isPartnerSkipped?: boolean;
+  isSearchTimedOut?: boolean;
+  endReason?: "skip" | "leave" | "disconnect" | "inactivity" | null;
 }
 
 const QUICK_RADIUS_KM = [1, 5, 10, 25, 50];
@@ -23,6 +25,8 @@ export function SearchingPanel({
   onCancel,
   onBackHome,
   isPartnerSkipped = false,
+  isSearchTimedOut = false,
+  endReason = null,
 }: SearchingPanelProps) {
   const [searchSeconds, setSearchSeconds] = useState(0);
 
@@ -136,6 +140,7 @@ export function SearchingPanel({
               </p>
               <p className="font-mono text-[11px] text-ash/80">
                 Elapsed · <span className="text-signal font-medium">{mins}:{secs}</span>
+                <span className="text-ash/60"> / 02:00</span>
               </p>
               {searchSeconds >= 10 && (
                 <p className="font-mono text-[11px] text-ash/90 pt-0.5 animate-fade-in">
@@ -189,10 +194,20 @@ export function SearchingPanel({
                 <Radio className="w-5 h-5 sm:w-7 sm:h-7" />
               </div>
               <h2 className="font-display text-lg sm:text-xl font-bold text-paper pt-0.5">
-                {isPartnerSkipped ? "Match Ended" : "Search Paused"}
+                {isSearchTimedOut
+                  ? "No Match Found"
+                  : endReason === "inactivity"
+                  ? "Chat Timed Out"
+                  : isPartnerSkipped
+                  ? "Match Ended"
+                  : "Search Paused"}
               </h2>
               <p className="text-xs sm:text-sm text-ash leading-snug">
-                {isPartnerSkipped
+                {isSearchTimedOut
+                  ? "Search timed out after 2 minutes. Widen your radius and try again."
+                  : endReason === "inactivity"
+                  ? "Session closed after 3 minutes of inactivity. Adjust your radius to match again."
+                  : isPartnerSkipped
                   ? "Previous peer left. Adjust your radius and search again."
                   : "Adjust your proximity radius before starting a new search."}
               </p>

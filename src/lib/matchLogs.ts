@@ -7,7 +7,7 @@ export interface MatchLogEntry {
   distanceMeters?: number;
   hasPreciseDistance?: boolean;
   endedAt?: number;
-  leaveReason?: "skip" | "leave" | "disconnect" | "self_skip" | "self_leave";
+  leaveReason?: "skip" | "leave" | "disconnect" | "inactivity" | "self_skip" | "self_leave";
   reported?: boolean;
 }
 
@@ -48,7 +48,7 @@ export function saveMatchLog(entry: MatchLogEntry): void {
 
 export function updateMatchLogEnd(
   matchId: string,
-  leaveReason?: "skip" | "leave" | "disconnect" | "self_skip" | "self_leave"
+  leaveReason?: "skip" | "leave" | "disconnect" | "inactivity" | "self_skip" | "self_leave"
 ): void {
   if (typeof window === "undefined") return;
   try {

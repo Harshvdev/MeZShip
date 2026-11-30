@@ -24,10 +24,11 @@ interface ChatWindowProps {
   messages: ChatMessage[];
   currentUserId?: string;
   currentUserDisplayName?: string;
-  partnerLeaveReason?: "skip" | "leave" | "disconnect" | null;
+  partnerLeaveReason?: "skip" | "leave" | "disconnect" | "inactivity" | null;
   isPartnerTyping?: boolean;
   isReconnecting?: boolean;
   isPartnerAway?: boolean;
+  inactivityWarningSeconds?: number | null;
   onTypingChange?: (isTyping: boolean) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
   onSendMessage: (text: string, replyTo?: MessageReplyInfo) => void;
@@ -46,6 +47,7 @@ export function ChatWindow({
   isPartnerTyping = false,
   isReconnecting = false,
   isPartnerAway = false,
+  inactivityWarningSeconds = null,
   onTypingChange,
   onToggleReaction,
   onSendMessage,
@@ -329,6 +331,16 @@ export function ChatWindow({
         </div>
       </div>
 
+      {/* Inactivity Timeout Countdown Banner */}
+      {inactivityWarningSeconds !== null && inactivityWarningSeconds > 0 && !isPartnerLeft && (
+        <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 flex items-center gap-2 text-xs font-mono text-amber-700 dark:text-amber-300 animate-fade-in">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400 animate-pulse shrink-0" />
+          <span className="truncate">
+            Inactive chat · Closing in {inactivityWarningSeconds}s unless someone replies
+          </span>
+        </div>
+      )}
+
       {/* Partner Left / Disconnected Notification Banner */}
       {isPartnerLeft && (
         <div className="px-4 py-2.5 bg-alert/10 border-b border-alert/20 flex items-center justify-between gap-2 animate-fade-in">
@@ -339,6 +351,8 @@ export function ChatWindow({
                 ? "Signal lost: Partner left session"
                 : partnerLeaveReason === "disconnect"
                 ? "Signal lost: Partner disconnected"
+                : partnerLeaveReason === "inactivity"
+                ? "Session ended due to inactivity"
                 : "Partner skipped connection"}
             </span>
           </div>

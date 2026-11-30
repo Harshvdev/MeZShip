@@ -8,6 +8,11 @@ interface QueueEntry {
   user: WaitingUser;
 }
 
+// Automatically time out matchmaking searches after 2 minutes so abandoned queues expire cleanly
+const SEARCH_TIMEOUT_MS = 120_000;
+const SEARCH_TIMEOUT_MESSAGE =
+  "No nearby match found within 2 minutes. Try widening your radius or searching again.";
+
 export class CampusMatcherDO extends DurableObject<Env> {
   private presence: Map<string, number> = new Map(); // userId -> lastSeen timestamp
   private blockPairs: Set<string> = new Set(); // in-memory active blocks & session report exclusions ("blocker:blocked")
@@ -146,6 +151,38 @@ export class CampusMatcherDO extends DurableObject<Env> {
     return Array.from(entryMap.values());
   }
 
+  private async syncQueueAlarm(): Promise<void> {
+    const waitingEntries = this.getWaitingEntries();
+    if (waitingEntries.length === 0) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const earliestQueuedAt = Math.min(...waitingEntries.map((e) => e.user.queuedAt));
+    await this.ctx.storage.setAlarm(earliestQueuedAt + SEARCH_TIMEOUT_MS);
+  }
+
+  async alarm() {
+    const now = Date.now();
+    const waitingEntries = this.getWaitingEntries();
+    for (const entry of waitingEntries) {
+      if (now - entry.user.queuedAt >= SEARCH_TIMEOUT_MS) {
+        try {
+          entry.ws.serializeAttachment(null);
+          if (entry.ws.readyState === 1) {
+            entry.ws.send(
+              JSON.stringify({
+                type: "search_timeout",
+                message: SEARCH_TIMEOUT_MESSAGE,
+              })
+            );
+          }
+          entry.ws.close(1000, "Search timeout");
+        } catch {}
+      }
+    }
+    await this.syncQueueAlarm();
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -165,6 +202,12 @@ export class CampusMatcherDO extends DurableObject<Env> {
       const rawExclude = url.searchParams.get("excludeUserIds") || "";
       const excludeUserIds = rawExclude ? rawExclude.split(",").map((id) => id.trim()).filter(Boolean) : [];
       const isResumeQueue = url.searchParams.get("resumeQueue") === "1";
+      const rawQueuedAt = parseInt(url.searchParams.get("queuedAt") || "", 10);
+      const now = Date.now();
+      const queuedAt =
+        isResumeQueue && Number.isFinite(rawQueuedAt) && rawQueuedAt > 0 && rawQueuedAt <= now
+          ? rawQueuedAt
+          : now;
 
       if (!userId) {
         return new Response("Missing userId", { status: 400 });
@@ -198,7 +241,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
         lat,
         lng,
         maxRadiusMeters,
-        queuedAt: Date.now(),
+        queuedAt,
         excludeUserIds,
       };
 
@@ -237,6 +280,22 @@ export class CampusMatcherDO extends DurableObject<Env> {
             }
           }
 
+          if (Date.now() - waitingUser.queuedAt >= SEARCH_TIMEOUT_MS) {
+            try {
+              server.serializeAttachment(null);
+              if (server.readyState === 1) {
+                server.send(
+                  JSON.stringify({
+                    type: "search_timeout",
+                    message: SEARCH_TIMEOUT_MESSAGE,
+                  })
+                );
+              }
+              server.close(1000, "Search timeout");
+            } catch {}
+            return;
+          }
+
           server.send(
             JSON.stringify({
               type: "queue_joined",
@@ -246,6 +305,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
               onlineCount: otherOnline,
             })
           );
+          await this.syncQueueAlarm();
           await this.syncUserBlocksFromDb(userId);
           // Verify socket is still active and waiting before matching (guard against concurrent match during await)
           const current = server.deserializeAttachment() as WaitingUser | null;
@@ -371,6 +431,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
           ws.send(JSON.stringify({ type: "queue_left" }));
           ws.close(1000, "Left queue");
         } catch {}
+        await this.syncQueueAlarm();
       } else if (data.type === "update_location") {
         const current = ws.deserializeAttachment() as WaitingUser | null;
         if (current) {
@@ -399,6 +460,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
     try {
       ws.serializeAttachment(null);
     } catch {}
+    await this.syncQueueAlarm();
   }
 
   private isBlocked(userA: string, userB: string): boolean {
@@ -562,6 +624,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
 
     // Record interaction timestamp for circular tie-breaker memory
     this.recordMatch(candidateId, best.otherId);
+    await this.syncQueueAlarm();
 
     const calculatedDistance = Math.round(best.distance);
 

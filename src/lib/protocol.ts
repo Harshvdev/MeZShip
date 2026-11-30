@@ -21,16 +21,18 @@ export type WebSocketClientMessage =
 export type WebSocketServerMessage =
   | { type: "queue_joined"; message: string; queuedAt: number; queueCount?: number; onlineCount?: number }
   | { type: "queue_left" }
+  | { type: "search_timeout"; message: string }
   | { type: "match_found"; matchId: string; distanceMeters: number; hasPreciseDistance?: boolean; partner: { userId: string; displayName: string }; campusId?: string }
   | { type: "chat_ready"; matchId: string; userId: string }
   | { type: "partner_connected"; message: string }
   | { type: "partner_status"; status: "away" | "online" }
+  | { type: "inactivity_warning"; remainingSeconds: number }
   | { type: "message"; id: string; clientMsgId?: string; senderId: string; text: string; timestamp: number; replyTo?: MessageReplyInfo }
   | { type: "message_ack"; clientMsgId: string; id: string; timestamp: number }
   | { type: "reaction"; messageId: string; emoji: string; senderId: string }
   | { type: "typing_start"; senderId: string }
   | { type: "typing_stop"; senderId: string }
-  | { type: "partner_skipped"; message: string; reason?: "skip" | "leave" | "disconnect" }
+  | { type: "partner_skipped"; message: string; reason?: "skip" | "leave" | "disconnect" | "inactivity" }
   | { type: "error"; message: string }
   | { type: "pong"; timestamp: number };
 
