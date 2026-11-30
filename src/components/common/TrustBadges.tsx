@@ -33,19 +33,19 @@ const BADGES = [
 export function TrustBadges({ variant = "desktop" }: TrustBadgesProps) {
   if (variant === "mobile") {
     return (
-      <div className="space-y-3 w-full">
+      <div className="space-y-2 w-full">
         {BADGES.map((b) => {
           const Icon = b.icon;
           return (
-            <div key={b.id} className="flex items-center gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-signal/10 border border-signal/15 flex items-center justify-center text-signal shrink-0">
-                <Icon className="w-4.5 h-4.5" />
+            <div key={b.id} className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-signal/10 border border-signal/15 flex items-center justify-center text-signal shrink-0">
+                <Icon className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-paper font-display leading-snug">
+                <div className="text-[13px] font-semibold text-paper font-display leading-tight">
                   {b.title}
                 </div>
-                <div className="text-xs text-ash leading-snug">
+                <div className="text-[11px] text-ash leading-tight">
                   {b.mobileDesc}
                 </div>
               </div>

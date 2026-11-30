@@ -87,16 +87,16 @@ export function MatchRadiusBar({
       </div>
 
       {/* Mobile Stacked Card + CTA */}
-      <div className="md:hidden space-y-3">
-        <div className="surface-card rounded-2xl px-4 py-3.5 space-y-2">
+      <div className="md:hidden space-y-2.5">
+        <div className="surface-card rounded-2xl px-3.5 py-2.5 space-y-1">
           <div className="flex items-center justify-between">
             <label
               htmlFor="match-radius-mobile"
-              className="font-display text-sm font-medium text-paper"
+              className="font-display text-xs font-medium text-paper"
             >
               Match Radius
             </label>
-            <span className="font-display text-sm font-bold text-paper">
+            <span className="font-display text-xs font-bold text-paper">
               {radiusKm} km
             </span>
           </div>
@@ -120,7 +120,7 @@ export function MatchRadiusBar({
               type="button"
               onClick={onResetState}
               aria-label="Reset to idle"
-              className="p-3.5 rounded-xl border border-line bg-surface hover:bg-surface-raised text-ash hover:text-paper transition-colors"
+              className="p-3 rounded-xl border border-line bg-surface hover:bg-surface-raised text-ash hover:text-paper transition-colors"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -128,7 +128,7 @@ export function MatchRadiusBar({
           <button
             type="button"
             onClick={onStartMatching}
-            className="btn-ptt flex-1 py-3.5 px-5 rounded-xl font-display font-semibold text-base flex items-center justify-center gap-2 shadow-md"
+            className="btn-ptt flex-1 py-3 px-5 rounded-xl font-display font-semibold text-sm flex items-center justify-center gap-2 shadow-md"
           >
             {isPartnerSkipped ? (
               <>

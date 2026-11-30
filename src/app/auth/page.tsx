@@ -63,7 +63,7 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-4 bg-ink text-paper font-body">
+    <div className="h-full h-dvh overflow-hidden flex-1 flex flex-col items-center justify-center p-4 bg-ink text-paper font-body">
       <div className="w-full max-w-md p-6 sm:p-8 rounded-2xl bg-surface border border-line shadow-2xl animate-fade-in relative">
         <div className="absolute top-4 right-4">
           <ThemeToggle />

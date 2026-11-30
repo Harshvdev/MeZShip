@@ -85,17 +85,17 @@ export function Navbar({
 
   return (
     <header className="w-full border-b border-line bg-surface/90 backdrop-blur-md sticky top-0 z-40 shrink-0">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
         {/* Left: Brand (existing Logo preserved) */}
         <Link
           href="/"
           onClick={() => onHomeClick?.()}
-          className="flex items-center gap-2.5 group shrink-0"
+          className="flex items-center gap-2 sm:gap-2.5 group shrink-0"
         >
           <div className="w-8 h-8 rounded-lg bg-surface-raised border border-signal/25 flex items-center justify-center text-signal group-hover:border-signal group-hover:shadow-[0_0_12px_var(--signal-shadow)] transition-all shadow-xs">
             <Logo size={22} className="group-hover:scale-105 transition-transform" />
           </div>
-          <span className="font-display text-lg font-bold tracking-tight text-paper group-hover:text-signal transition-colors">
+          <span className="font-display text-base sm:text-lg font-bold tracking-tight text-paper group-hover:text-signal transition-colors">
             MeZShip
           </span>
         </Link>
@@ -128,10 +128,10 @@ export function Navbar({
         </nav>
 
         {/* Right: Online Count, Status Pill, Theme Toggle, Profile/Connect, Mobile Menu */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Live Online Users Pill (always visible) */}
           <div
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-raised border border-line text-xs font-mono text-ash"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full bg-surface-raised border border-line text-[11px] sm:text-xs font-mono text-ash"
             title={`${onlineCount} users online`}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-signal animate-pulse shrink-0" />
@@ -141,7 +141,7 @@ export function Navbar({
 
           {/* Active Matching / Connected Pill */}
           {statusPill && (
-            <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-signal/12 border border-signal/25 text-xs font-display font-semibold text-signal">
+            <div className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-signal/12 border border-signal/25 text-[11px] sm:text-xs font-display font-semibold text-signal">
               <span className="w-1.5 h-1.5 rounded-full bg-signal animate-pulse shrink-0" />
               <span>{statusPill}</span>
             </div>

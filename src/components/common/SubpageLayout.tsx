@@ -62,8 +62,8 @@ export function SubpageLayout({ children }: SubpageLayoutProps) {
         onSignOut={signOut}
       />
 
-      <main className="flex-1 min-h-0 w-full overflow-y-auto">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
+      <main className="flex-1 min-h-0 w-full overflow-hidden flex flex-col">
+        <div className="flex-1 min-h-0 w-full max-w-5xl mx-auto px-4 sm:px-6 py-3 sm:py-6 flex flex-col justify-center overflow-hidden">
           {children}
         </div>
       </main>

@@ -4,39 +4,33 @@ import { SubpageLayout } from "@/components/common/SubpageLayout";
 
 const SAFETY_PILLARS = [
   {
-    title: "Approximate distance only",
-    description:
-      "Your raw GPS latitude and longitude are never exposed to other users or written to long-term logs. Matched peers only see a fuzzed distance estimate.",
+    title: "Approximate distance",
+    description: "Raw coordinates are never exposed; peers only see fuzzed distance.",
     icon: MapPinOff,
   },
   {
-    title: "Pseudonymous callsigns",
-    description:
-      "You appear only as a custom or randomly generated callsign (like BlueFox482). There are no public profiles, bios, or friend lists.",
+    title: "Random callsigns",
+    description: "No public profiles, bios, or friend lists—just a volatile pseudonym.",
     icon: Shield,
   },
   {
     title: "One-tap Block & Skip",
-    description:
-      "Leave or skip any conversation immediately with double-tap confirm protection. Blocking a peer permanently excludes them from future matches.",
+    description: "End or skip anytime; blocked peers are permanently excluded.",
     icon: UserX,
   },
   {
-    title: "Automated community moderation",
-    description:
-      "Reporting abusive behavior logs a safety incident. Accounts accumulating distinct community reports are automatically suspended.",
+    title: "Auto moderation",
+    description: "Distinct community reports trigger automated account suspension.",
     icon: Flag,
   },
   {
-    title: "24-hour audit window",
-    description:
-      "Even after ending a chat, your browser retains a temporary local connection list for 24 hours so you can still report or block a recent peer if needed.",
+    title: "24h audit window",
+    description: "Temporary local history lets you report or block recent peers.",
     icon: RotateCcw,
   },
   {
-    title: "Volatile RAM messaging",
-    description:
-      "Active chat messages stay in transient memory only for the duration of the WebSocket session and are never persisted as chat history.",
+    title: "Volatile RAM chat",
+    description: "Messages exist in memory only and are wiped on disconnect.",
     icon: Lock,
   },
 ];
@@ -44,34 +38,34 @@ const SAFETY_PILLARS = [
 export default function SafetyPage() {
   return (
     <SubpageLayout>
-      <div className="space-y-8 animate-fade-in">
-        <div className="space-y-3 max-w-2xl">
-          <span className="inline-flex items-center px-3 py-1 rounded-full bg-signal/10 border border-signal/20 text-signal font-mono text-xs font-semibold">
-            SAFETY & PRIVACY
+      <div className="flex flex-col justify-between md:justify-center gap-3 sm:gap-6 h-full max-h-full animate-fade-in">
+        <div className="space-y-1.5 sm:space-y-2.5 max-w-2xl shrink-0">
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-signal/10 border border-signal/20 text-signal font-mono text-[10px] sm:text-xs font-semibold">
+            SAFETY &amp; PRIVACY
           </span>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-paper">
-            Designed for spontaneous chat without exposing who you are.
+          <h1 className="font-display text-xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-paper leading-tight">
+            Spontaneous chat without exposing who you are.
           </h1>
-          <p className="text-sm sm:text-base text-ash leading-relaxed">
-            Built-in privacy defaults, fuzzed proximity matching, and instant moderation controls keep local conversations safe and ephemeral.
+          <p className="text-xs sm:text-sm text-ash leading-snug sm:leading-relaxed">
+            Fuzzed proximity matching, pseudonymous callsigns, and instant moderation controls.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-4 shrink-0">
           {SAFETY_PILLARS.map((item) => {
             const Icon = item.icon;
             return (
               <div
                 key={item.title}
-                className="surface-card rounded-2xl p-5 flex flex-col gap-3"
+                className="surface-card rounded-xl sm:rounded-2xl p-2.5 sm:p-4 flex flex-col gap-1.5 sm:gap-2.5"
               >
-                <div className="w-10 h-10 rounded-xl bg-signal/10 border border-signal/15 flex items-center justify-center text-signal">
-                  <Icon className="w-5 h-5" />
+                <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-signal/10 border border-signal/15 flex items-center justify-center text-signal shrink-0">
+                  <Icon className="w-3.5 h-3.5 sm:w-4.5 sm:h-4.5" />
                 </div>
-                <h2 className="font-display text-base font-bold text-paper">
+                <h2 className="font-display text-xs sm:text-sm font-bold text-paper leading-tight">
                   {item.title}
                 </h2>
-                <p className="text-xs sm:text-sm text-ash leading-relaxed">
+                <p className="text-[11px] sm:text-xs text-ash leading-snug sm:leading-relaxed">
                   {item.description}
                 </p>
               </div>
@@ -79,18 +73,18 @@ export default function SafetyPage() {
           })}
         </div>
 
-        <div className="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="font-display text-lg font-bold text-paper">
-              Manage your callsign & block list
+        <div className="surface-card rounded-xl sm:rounded-2xl p-3.5 sm:p-5 flex flex-row items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-display text-sm sm:text-base font-bold text-paper truncate">
+              Manage callsign &amp; blocks
             </h2>
-            <p className="text-sm text-ash">
-              Update your pseudonym, theme preference, or unblocked peers anytime from Callsign &amp; Settings.
+            <p className="hidden sm:block text-xs sm:text-sm text-ash">
+              Update your pseudonym, display theme, or block list in Settings.
             </p>
           </div>
           <Link
             href="/"
-            className="px-5 py-2.5 rounded-xl bg-surface-raised hover:bg-surface border border-line-bright font-display font-semibold text-sm text-paper inline-flex items-center justify-center shrink-0 transition-colors"
+            className="px-4 py-2 rounded-xl bg-surface-raised hover:bg-surface border border-line-bright font-display font-semibold text-xs sm:text-sm text-paper inline-flex items-center justify-center shrink-0 transition-colors"
           >
             Back to Home
           </Link>

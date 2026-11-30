@@ -269,12 +269,8 @@ export function HomeView() {
         onHomeClick={handleBackHome}
       />
 
-      {/* Main Viewport */}
-      <main
-        className={`flex-1 min-h-0 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 flex flex-col ${
-          isMatched ? "overflow-hidden" : "overflow-y-auto"
-        }`}
-      >
+      {/* Main Viewport (non-scrollable; only chat message stream scrolls) */}
+      <main className="flex-1 min-h-0 w-full max-w-6xl mx-auto px-4 sm:px-6 py-2.5 sm:py-6 flex flex-col overflow-hidden">
         {/* BAN SCREEN STATE */}
         {isBanned ? (
           <div className="p-6 sm:p-8 rounded-2xl surface-card border-alert/30 text-center max-w-md mx-auto my-auto animate-fade-in">
@@ -292,17 +288,6 @@ export function HomeView() {
         ) : isMatched ? (
           /* ACTIVE MATCHED CHAT VIEW */
           <div className="flex-1 min-h-0 w-full flex flex-col lg:grid lg:grid-cols-[310px_1fr] xl:grid-cols-[340px_1fr] gap-3 sm:gap-5 overflow-hidden animate-fade-in">
-            {/* Mobile Compact Match Found Banner */}
-            <div className="lg:hidden shrink-0 rounded-2xl surface-card-wash px-4 py-3 text-center">
-              <div className="font-display text-base font-bold text-paper flex items-center justify-center gap-1.5">
-                <span aria-hidden="true">🎉</span>
-                <span>Match Found!</span>
-              </div>
-              <p className="text-xs text-ash mt-0.5">
-                You&apos;re now chatting with someone nearby.
-              </p>
-            </div>
-
             {/* Desktop Match Found Sidebar */}
             <MatchSidebar
               partner={partner}
@@ -344,11 +329,11 @@ export function HomeView() {
           />
         ) : (
           /* IDLE / LANDING VIEW */
-          <div className="w-full flex flex-col justify-center gap-5 md:gap-7 my-auto max-w-[380px] md:max-w-5xl mx-auto py-1">
+          <div className="h-full min-h-0 w-full flex flex-col justify-between md:justify-center gap-2 sm:gap-5 md:gap-7 max-w-[380px] md:max-w-5xl mx-auto">
             {permissionDenied && user && (
-              <div className="px-4 py-2.5 rounded-xl bg-alert/10 border border-alert/25 text-alert text-xs flex items-center justify-between gap-3 animate-fade-in">
-                <span>
-                  Location permission is needed to match nearby. Allow location in your browser to start.
+              <div className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-alert/10 border border-alert/25 text-alert text-[11px] sm:text-xs flex items-center justify-between gap-2 shrink-0 animate-fade-in">
+                <span className="truncate">
+                  Location permission needed to match nearby.
                 </span>
                 <button
                   type="button"
@@ -364,15 +349,15 @@ export function HomeView() {
             )}
 
             {/* Hero Row */}
-            <section className="flex flex-col md:grid md:grid-cols-12 md:items-center gap-4 md:gap-8">
+            <section className="flex flex-col md:grid md:grid-cols-12 md:items-center gap-2 sm:gap-4 md:gap-8 shrink-0">
               {/* Mobile Illustration Above Headline */}
-              <div className="md:hidden w-full flex justify-center pt-1">
+              <div className="md:hidden w-full flex justify-center">
                 <HeroIllustration compact />
               </div>
 
               {/* Left Headline + Subtitle + Desktop CTAs */}
-              <div className="md:col-span-7 space-y-3 sm:space-y-4">
-                <h1 className="font-display text-[30px] sm:text-4xl lg:text-5xl font-bold tracking-tight text-paper leading-[1.12]">
+              <div className="md:col-span-7 space-y-1.5 sm:space-y-4">
+                <h1 className="font-display text-[26px] sm:text-4xl lg:text-5xl font-bold tracking-tight text-paper leading-[1.1]">
                   Meet someone{" "}
                   <span className="block">
                     nearby,{" "}
@@ -395,7 +380,7 @@ export function HomeView() {
                   </span>
                 </h1>
 
-                <p className="text-sm sm:text-base text-ash leading-relaxed max-w-lg">
+                <p className="text-[13px] sm:text-base text-ash leading-snug sm:leading-relaxed max-w-lg">
                   Instant, anonymous conversations with people around you. Random callsigns, no chat history, no logs.
                 </p>
 

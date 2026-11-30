@@ -276,9 +276,17 @@ export function ChatWindow({
       )}
 
       {/* Message Stream */}
-      <div className="flex-1 min-h-0 w-full p-3.5 sm:p-5 overflow-y-auto overflow-x-hidden space-y-2">
+      <div className="flex-1 min-h-0 w-full p-3.5 sm:p-5 overflow-y-auto overflow-x-hidden flex flex-col">
+        {/* Thin inline Match Found banner on mobile — scrolls up naturally as messages pile up */}
+        <div className="lg:hidden mb-3 shrink-0 rounded-xl bg-signal/10 border border-signal/20 px-3 py-1.5 flex items-center justify-center gap-1.5 text-center">
+          <span aria-hidden="true" className="text-xs">🎉</span>
+          <span className="font-display text-xs font-semibold text-paper">
+            Match Found!
+          </span>
+        </div>
+
         {messages.length === 0 ? (
-          <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center p-4 text-ash text-xs">
+          <div className="flex-1 min-h-[140px] flex flex-col items-center justify-center text-center p-4 text-ash text-xs">
             <div className="w-10 h-10 rounded-full bg-signal/10 border border-signal/20 flex items-center justify-center text-signal mb-2.5">
               <Radio className="w-5 h-5 animate-pulse" />
             </div>
@@ -290,17 +298,19 @@ export function ChatWindow({
             </p>
           </div>
         ) : (
-          messages.map((msg) => (
-            <MessageBubble
-              key={msg.id}
-              message={msg}
-              currentUserId={currentUserId}
-              partnerDisplayName={partner?.displayName}
-              onToggleReaction={onToggleReaction}
-              onReply={handleReply}
-              onScrollToMessage={handleScrollToMessage}
-            />
-          ))
+          <div className="space-y-2">
+            {messages.map((msg) => (
+              <MessageBubble
+                key={msg.id}
+                message={msg}
+                currentUserId={currentUserId}
+                partnerDisplayName={partner?.displayName}
+                onToggleReaction={onToggleReaction}
+                onReply={handleReply}
+                onScrollToMessage={handleScrollToMessage}
+              />
+            ))}
+          </div>
         )}
 
         {/* Live Partner Typing Indicator Bubble */}

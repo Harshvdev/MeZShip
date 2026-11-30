@@ -50,11 +50,11 @@ export function SearchingPanel({
   return (
     <div className="flex-1 min-h-0 w-full grid grid-cols-1 lg:grid-cols-[400px_1fr] xl:grid-cols-[420px_1fr] gap-5 items-stretch animate-fade-in">
       {/* Left Card: Searching Radar OR Cancelled/Paused Options */}
-      <div className="surface-card-wash rounded-2xl p-6 flex flex-col items-center justify-between text-center max-w-md w-full mx-auto lg:max-w-none overflow-y-auto">
+      <div className="surface-card-wash rounded-2xl p-4 sm:p-6 flex flex-col items-center justify-between text-center max-w-md w-full mx-auto lg:max-w-none overflow-hidden min-h-0">
         {mode === "searching" ? (
           <>
             {/* Concentric Radar Graphic (4 rings matching Image 3) */}
-            <div className="relative w-56 h-56 sm:w-64 sm:h-64 flex items-center justify-center my-auto shrink-0">
+            <div className="relative w-44 h-44 sm:w-56 sm:h-56 lg:w-64 lg:h-64 flex items-center justify-center my-auto shrink-0">
               <svg viewBox="0 0 260 260" className="w-full h-full overflow-visible">
                 <defs>
                   <linearGradient id="searchSweepGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -146,28 +146,28 @@ export function SearchingPanel({
 
             {/* 3 Mini Status Pills + Cancel */}
             <div className="w-full space-y-3 mt-5">
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl bg-surface/95 border border-line px-2.5 py-2 flex items-center gap-2 text-left shadow-2xs">
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+                <div className="rounded-xl bg-surface/95 border border-line px-2 sm:px-2.5 py-2 flex flex-col sm:flex-row items-center text-center sm:text-left gap-1 sm:gap-2 shadow-2xs min-w-0">
                   <MapPin className="w-3.5 h-3.5 text-signal shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[10px] text-ash leading-tight">Radius</div>
-                    <div className="text-xs font-semibold text-paper truncate">{radiusKm} km</div>
+                  <div className="min-w-0 max-w-full">
+                    <div className="text-[10px] text-ash leading-tight whitespace-nowrap">Radius</div>
+                    <div className="text-xs font-semibold text-paper whitespace-nowrap">{radiusKm} km</div>
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-surface/95 border border-line px-2.5 py-2 flex items-center gap-2 text-left shadow-2xs">
+                <div className="rounded-xl bg-surface/95 border border-line px-2 sm:px-2.5 py-2 flex flex-col sm:flex-row items-center text-center sm:text-left gap-1 sm:gap-2 shadow-2xs min-w-0">
                   <Shield className="w-3.5 h-3.5 text-signal shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[10px] text-ash leading-tight">Anonymous</div>
-                    <div className="text-xs font-semibold text-paper">On</div>
+                  <div className="min-w-0 max-w-full">
+                    <div className="text-[10px] text-ash leading-tight whitespace-nowrap">Anonymous</div>
+                    <div className="text-xs font-semibold text-paper whitespace-nowrap">On</div>
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-surface/95 border border-line px-2.5 py-2 flex items-center gap-2 text-left shadow-2xs">
+                <div className="rounded-xl bg-surface/95 border border-line px-2 sm:px-2.5 py-2 flex flex-col sm:flex-row items-center text-center sm:text-left gap-1 sm:gap-2 shadow-2xs min-w-0">
                   <Zap className="w-3.5 h-3.5 text-signal shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[10px] text-ash leading-tight">No history</div>
-                    <div className="text-xs font-semibold text-paper">On</div>
+                  <div className="min-w-0 max-w-full">
+                    <div className="text-[10px] text-ash leading-tight whitespace-nowrap">No history</div>
+                    <div className="text-xs font-semibold text-paper whitespace-nowrap">On</div>
                   </div>
                 </div>
               </div>
@@ -183,23 +183,23 @@ export function SearchingPanel({
           </>
         ) : (
           /* Paused / Cancelled Search Options (stays on left card with radius adjustment) */
-          <div className="w-full flex-1 flex flex-col justify-between gap-5 py-1">
-            <div className="space-y-2 pt-2">
-              <div className="w-14 h-14 rounded-2xl bg-signal/10 border border-signal/20 text-signal flex items-center justify-center mx-auto">
-                <Radio className="w-7 h-7" />
+          <div className="w-full flex-1 min-h-0 flex flex-col justify-between gap-3 sm:gap-4 py-0.5">
+            <div className="space-y-1.5 pt-1">
+              <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-signal/10 border border-signal/20 text-signal flex items-center justify-center mx-auto">
+                <Radio className="w-5 h-5 sm:w-7 sm:h-7" />
               </div>
-              <h2 className="font-display text-xl font-bold text-paper pt-1">
+              <h2 className="font-display text-lg sm:text-xl font-bold text-paper pt-0.5">
                 {isPartnerSkipped ? "Match Ended" : "Search Paused"}
               </h2>
-              <p className="text-xs sm:text-sm text-ash leading-relaxed">
+              <p className="text-xs sm:text-sm text-ash leading-snug">
                 {isPartnerSkipped
-                  ? "Your previous peer skipped or disconnected. Adjust your radius and search again."
-                  : "Adjust your proximity radius or preferences before starting a new search."}
+                  ? "Previous peer left. Adjust your radius and search again."
+                  : "Adjust your proximity radius before starting a new search."}
               </p>
             </div>
 
             {/* Radius Adjustment Card */}
-            <div className="w-full rounded-2xl bg-surface border border-line p-4 space-y-3 text-left shadow-xs">
+            <div className="w-full rounded-2xl bg-surface border border-line p-3 sm:p-4 space-y-2 text-left shadow-xs">
               <div className="flex items-center justify-between">
                 <label
                   htmlFor="workspace-radius-slider"

@@ -10,7 +10,7 @@ export function HeroIllustration({ compact = false }: HeroIllustrationProps) {
   return (
     <div
       className={`relative mx-auto select-none pointer-events-none ${
-        compact ? "w-[240px] h-[142px]" : "w-[340px] xl:w-[380px] h-[232px] xl:h-[252px]"
+        compact ? "w-[216px] h-[112px]" : "w-[340px] xl:w-[380px] h-[232px] xl:h-[252px]"
       }`}
       aria-hidden="true"
     >
@@ -30,9 +30,9 @@ export function HeroIllustration({ compact = false }: HeroIllustrationProps) {
 
       {/* Left soft mint-green chat bubble card with clean SVG tail */}
       <div
-        className={`absolute rounded-[22px] bg-gradient-to-br from-[#78ECB2] to-[#34C982] flex items-center justify-center ${
+        className={`absolute rounded-[20px] bg-gradient-to-br from-[#78ECB2] to-[#34C982] flex items-center justify-center ${
           compact
-            ? "left-8 top-9 w-[96px] h-[64px] -rotate-6"
+            ? "left-7 top-6 w-[88px] h-[56px] -rotate-6"
             : "left-6 top-16 w-[134px] h-[94px] -rotate-6"
         }`}
         style={{ boxShadow: "0 16px 32px -12px rgba(52, 201, 130, 0.45)" }}
@@ -45,7 +45,7 @@ export function HeroIllustration({ compact = false }: HeroIllustrationProps) {
         <svg
           viewBox="0 0 24 18"
           fill="none"
-          className={`absolute -bottom-3 left-5 ${compact ? "w-4 h-3" : "w-5 h-4"}`}
+          className={`absolute -bottom-3 left-5 ${compact ? "w-3.5 h-2.5" : "w-5 h-4"}`}
         >
           <path d="M2 0L20 0L4 16Z" fill="#34C982" />
         </svg>
@@ -53,13 +53,13 @@ export function HeroIllustration({ compact = false }: HeroIllustrationProps) {
 
       {/* Top-right floating location card */}
       <div
-        className={`absolute surface-card rounded-[22px] flex items-center justify-center rotate-6 ${
+        className={`absolute surface-card rounded-[20px] flex items-center justify-center rotate-6 ${
           compact
-            ? "right-6 top-4 w-[90px] h-[60px]"
+            ? "right-6 top-2 w-[82px] h-[54px]"
             : "right-10 top-4 w-[126px] h-[86px]"
         }`}
       >
-        <MapPin className={`${compact ? "w-6 h-6" : "w-8 h-8"} text-signal`} strokeWidth={2} />
+        <MapPin className={`${compact ? "w-5 h-5" : "w-8 h-8"} text-signal`} strokeWidth={2} />
       </div>
 
       {/* Bottom-right floating users card (desktop) */}
