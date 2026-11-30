@@ -916,12 +916,13 @@ export function useChatSocket(
       const excludeIds = Array.from(sessionReportedUsersRef.current).filter(Boolean);
       const excludeParam = excludeIds.length > 0 ? `&excludeUserIds=${encodeURIComponent(excludeIds.join(","))}` : "";
       const resumeParam = isResumeQueue ? "&resumeQueue=1" : "";
+      const clientParam = clientIdRef.current ? `&clientId=${encodeURIComponent(clientIdRef.current)}` : "";
 
       const wsUrl = `${getWsBaseUrl("/ws/queue")}?userId=${encodeURIComponent(
         userId
       )}&displayName=${encodeURIComponent(
         displayName || "Anonymous"
-      )}&lat=${latToSend}&lng=${lngToSend}&radius=${radius}&token=${encodeURIComponent(token || "")}${excludeParam}${resumeParam}`;
+      )}&lat=${latToSend}&lng=${lngToSend}&radius=${radius}&token=${encodeURIComponent(token || "")}${excludeParam}${resumeParam}${clientParam}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;

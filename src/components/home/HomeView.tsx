@@ -89,48 +89,92 @@ export function HomeView() {
     if (authLoading) return;
     let isMounted = true;
 
-    async function fetchStats() {
+    let tabClientId = "default";
+    if (typeof window !== "undefined") {
       try {
+        const existing = window.sessionStorage.getItem("mezship_client_tab_id");
+        if (existing) {
+          tabClientId = existing;
+        } else {
+          tabClientId =
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : `tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+          window.sessionStorage.setItem("mezship_client_tab_id", tabClientId);
+        }
+      } catch {}
+    }
+
+    async function pollPresenceOrStats() {
+      try {
+        if (token) {
+          const res = await fetch(getApiUrl("/api/presence"), {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ clientId: tabClientId }),
+          });
+          if (res.ok && isMounted) {
+            const data = (await res.json()) as { onlineCount?: number };
+            if (typeof data.onlineCount === "number" && setOnlineCount) {
+              setOnlineCount(Math.max(0, data.onlineCount - 1));
+            }
+          }
+          return;
+        }
+
         const res = await fetch(getApiUrl("/api/stats"));
         if (res.ok && isMounted) {
-          const data = (await res.json()) as { onlineCount?: number; queueCount?: number };
+          const data = (await res.json()) as { onlineCount?: number };
           if (typeof data.onlineCount === "number" && setOnlineCount) {
-            const countExcludingUser = token ? Math.max(0, data.onlineCount - 1) : data.onlineCount;
-            setOnlineCount(countExcludingUser);
+            setOnlineCount(Math.max(0, data.onlineCount));
           }
         }
       } catch {}
     }
 
-    async function sendHeartbeat() {
-      if (!token) return;
-      try {
-        await fetch(getApiUrl("/api/presence"), {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      } catch {}
-    }
-
-    sendHeartbeat();
-    fetchStats();
-    const interval = setInterval(() => {
-      sendHeartbeat();
-      fetchStats();
-    }, 12000);
+    pollPresenceOrStats();
+    const interval = setInterval(pollPresenceOrStats, 10000);
 
     const handleVisibilityRefresh = () => {
       if (document.visibilityState === "visible") {
-        sendHeartbeat();
-        fetchStats();
+        pollPresenceOrStats();
       }
     };
+
+    const handlePresenceUnload = () => {
+      if (!token) return;
+      try {
+        fetch(getApiUrl("/api/presence/leave"), {
+          method: "POST",
+          keepalive: true,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ clientId: tabClientId }),
+        }).catch(() => {});
+      } catch {}
+    };
+
+    const handlePageHide = (e: PageTransitionEvent) => {
+      if (!e.persisted) {
+        handlePresenceUnload();
+      }
+    };
+
     document.addEventListener("visibilitychange", handleVisibilityRefresh);
+    window.addEventListener("beforeunload", handlePresenceUnload);
+    window.addEventListener("pagehide", handlePageHide);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityRefresh);
+      window.removeEventListener("beforeunload", handlePresenceUnload);
+      window.removeEventListener("pagehide", handlePageHide);
     };
   }, [token, authLoading, setOnlineCount]);
 

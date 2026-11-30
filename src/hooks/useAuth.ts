@@ -194,7 +194,7 @@ export function useAuth() {
             data.profile.display_name.startsWith("Echo") ||
             data.profile.display_name.startsWith("User");
 
-          // If the user picked a custom name, never overwrite it with an auto-generated pseudonym or DB fallback
+          // If the user already has a saved custom or non-Echo cached name and the backend returned a fallback, preserve it
           if (hasCustomName && isAutoFallbackOrGenerated) {
             const customName = customSavedName || cached?.display_name;
             if (customName) {
@@ -217,6 +217,11 @@ export function useAuth() {
               }).catch(() => {});
               return;
             }
+          }
+
+          if (data.isFallback && cached?.display_name && !cached.display_name.startsWith("Echo") && !cached.display_name.startsWith("User")) {
+            setProfile(cached);
+            return;
           }
 
           const finalProfile: UserProfile = {
@@ -304,6 +309,13 @@ export function useAuth() {
   }
 
   async function signOut() {
+    if (token) {
+      fetch(getApiUrl("/api/presence/leave"), {
+        method: "POST",
+        keepalive: true,
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
     if (user) {
       if (typeof window !== "undefined") {
         localStorage.removeItem(`${CUSTOM_NAME_KEY_PREFIX}${user.id}`);

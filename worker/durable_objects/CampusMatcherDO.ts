@@ -10,11 +10,12 @@ interface QueueEntry {
 
 // Automatically time out matchmaking searches after 2 minutes so abandoned queues expire cleanly
 const SEARCH_TIMEOUT_MS = 120_000;
+const PRESENCE_TTL_MS = 20_000;
 const SEARCH_TIMEOUT_MESSAGE =
   "No nearby match found within 2 minutes. Try widening your radius or searching again.";
 
 export class CampusMatcherDO extends DurableObject<Env> {
-  private presence: Map<string, number> = new Map(); // userId -> lastSeen timestamp
+  private presence: Map<string, Map<string, number>> = new Map(); // userId -> (clientId -> lastSeen)
   private blockPairs: Set<string> = new Set(); // in-memory active blocks & session report exclusions ("blocker:blocked")
   private persistentBlocks: Set<string> = new Set(); // persistent blocks stored in DO storage
   private matchHistory: Map<string, Map<string, number>> = new Map(); // userId -> (partnerId -> timestamp)
@@ -41,12 +42,52 @@ export class CampusMatcherDO extends DurableObject<Env> {
   }
 
   private cleanPresence() {
-    const cutoff = Date.now() - 45000;
-    for (const [userId, ts] of this.presence.entries()) {
-      if (ts < cutoff) {
+    const cutoff = Date.now() - PRESENCE_TTL_MS;
+    for (const [userId, clients] of this.presence.entries()) {
+      for (const [cid, ts] of clients.entries()) {
+        if (ts < cutoff) {
+          clients.delete(cid);
+        }
+      }
+      if (clients.size === 0) {
         this.presence.delete(userId);
       }
     }
+  }
+
+  private markUserPresence(userId: string, clientId = "default") {
+    if (!userId) return;
+    let clients = this.presence.get(userId);
+    if (!clients) {
+      clients = new Map();
+      this.presence.set(userId, clients);
+    }
+    clients.set(clientId || "default", Date.now());
+  }
+
+  private removeUserPresence(userId: string, clientId?: string) {
+    if (!userId) return;
+    if (!clientId) {
+      this.presence.delete(userId);
+      return;
+    }
+    const clients = this.presence.get(userId);
+    if (!clients) return;
+    clients.delete(clientId);
+    if (clients.size === 0) {
+      this.presence.delete(userId);
+    }
+  }
+
+  private getTotalOnlineCount(waitingEntries: QueueEntry[]): number {
+    this.cleanPresence();
+    const activeIds = new Set<string>(this.presence.keys());
+    for (const entry of waitingEntries) {
+      if (entry.user?.userId) {
+        activeIds.add(entry.user.userId);
+      }
+    }
+    return activeIds.size;
   }
 
   private getLastMatchedTime(userA: string, userB: string): number | null {
@@ -283,11 +324,11 @@ export class CampusMatcherDO extends DurableObject<Env> {
       server.serializeAttachment(waitingUser);
       this.ctx.acceptWebSocket(server, [userId]);
 
-      this.presence.set(userId, Date.now());
-      this.cleanPresence();
+      const clientId = url.searchParams.get("clientId") || "queue";
+      this.markUserPresence(userId, clientId);
 
       const waitingEntries = this.getWaitingEntries();
-      const totalOnline = Math.max(0, this.presence.size, waitingEntries.length);
+      const totalOnline = this.getTotalOnlineCount(waitingEntries);
       const otherOnline = Math.max(0, totalOnline - 1);
 
       // Deliver queue welcome and attempt matching on the next microtask after 101 handshake completes
@@ -356,13 +397,11 @@ export class CampusMatcherDO extends DurableObject<Env> {
     }
 
     if (url.pathname === "/stats" || url.pathname.endsWith("/stats")) {
-      this.cleanPresence();
-      const queueCount = this.getWaitingEntries().length;
-      const totalOnline = Math.max(0, this.presence.size, queueCount);
+      const waitingEntries = this.getWaitingEntries();
       return new Response(
         JSON.stringify({
-          onlineCount: totalOnline,
-          queueCount,
+          onlineCount: this.getTotalOnlineCount(waitingEntries),
+          queueCount: waitingEntries.length,
         }),
         {
           headers: { "Content-Type": "application/json" },
@@ -372,17 +411,33 @@ export class CampusMatcherDO extends DurableObject<Env> {
 
     if (url.pathname === "/heartbeat" || url.pathname.endsWith("/heartbeat")) {
       try {
-        const body: { userId?: string } = await request.json();
+        const body: { userId?: string; clientId?: string } = await request.json();
         if (body.userId) {
-          this.presence.set(body.userId, Date.now());
+          this.markUserPresence(body.userId, body.clientId || "default");
         }
       } catch {}
-      this.cleanPresence();
-      const queueCount = this.getWaitingEntries().length;
+      const waitingEntries = this.getWaitingEntries();
       return new Response(
         JSON.stringify({
-          onlineCount: Math.max(0, this.presence.size, queueCount),
-          queueCount,
+          onlineCount: this.getTotalOnlineCount(waitingEntries),
+          queueCount: waitingEntries.length,
+        }),
+        { headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    if (url.pathname === "/leave_presence" && request.method === "POST") {
+      try {
+        const body: { userId?: string; clientId?: string } = await request.json();
+        if (body.userId) {
+          this.removeUserPresence(body.userId, body.clientId);
+        }
+      } catch {}
+      const waitingEntries = this.getWaitingEntries();
+      return new Response(
+        JSON.stringify({
+          onlineCount: this.getTotalOnlineCount(waitingEntries),
+          queueCount: waitingEntries.length,
         }),
         { headers: { "Content-Type": "application/json" } }
       );

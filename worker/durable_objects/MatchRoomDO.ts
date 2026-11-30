@@ -13,6 +13,7 @@ interface MatchContext {
   userB: string;
   createdAt: number;
   lastActivityAt?: number;
+  userLastSeen?: Record<string, number>;
   inactivityWarned?: boolean;
   endedAt: number | null;
   endReason?: EndReason;
@@ -41,8 +42,10 @@ interface RoomHistoryItem {
   reactions?: Record<string, string[]>;
 }
 
-// Grace period before treating a mobile background/network drop as a permanent disconnect (45 seconds)
-const DISCONNECT_GRACE_MS = 45_000;
+// Grace period before treating a mobile background/network drop as a permanent disconnect (25 seconds)
+const DISCONNECT_GRACE_MS = 25_000;
+// Treat a connected socket with no heartbeat/traffic for 28s as dead (e.g. internet turned off without TCP FIN)
+const STALE_HEARTBEAT_MS = 28_000;
 // Automatically warn at 2m30s and close chat after 3m00s of no messages, reactions, or typing
 const INACTIVITY_WARNING_MS = 150_000;
 const INACTIVITY_TIMEOUT_MS = 180_000;
@@ -154,6 +157,14 @@ export class MatchRoomDO extends DurableObject<Env> {
     }
 
     const deadlines: number[] = Object.values(grace);
+    const lastSeenMap = matchCtx.userLastSeen || {};
+    for (const uid of [matchCtx.userA, matchCtx.userB]) {
+      if (uid && !(uid in grace)) {
+        const seenAt = lastSeenMap[uid] || matchCtx.createdAt;
+        deadlines.push(seenAt + STALE_HEARTBEAT_MS);
+      }
+    }
+
     const lastActivity = matchCtx.lastActivityAt || matchCtx.createdAt;
     const inactivityDeadline = matchCtx.inactivityWarned
       ? lastActivity + INACTIVITY_TIMEOUT_MS
@@ -163,7 +174,26 @@ export class MatchRoomDO extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Math.min(...deadlines));
   }
 
-  private async touchActivity(forceImmediate = false): Promise<void> {
+  private async recordUserHeartbeat(userId: string): Promise<void> {
+    if (!userId) return;
+    const matchCtx = await this.getMatchContext();
+    if (!matchCtx || matchCtx.endedAt !== null) return;
+
+    const now = Date.now();
+    const lastSeenMap = matchCtx.userLastSeen || {};
+    const prevSeen = lastSeenMap[userId] || 0;
+    if (now - prevSeen < 8_000) return;
+
+    matchCtx.userLastSeen = {
+      ...lastSeenMap,
+      [userId]: now,
+    };
+    this.matchContext = matchCtx;
+    await this.ctx.storage.put("matchContext", matchCtx);
+    await this.syncRoomAlarm();
+  }
+
+  private async touchActivity(forceImmediate = false, userId?: string): Promise<void> {
     const matchCtx = await this.getMatchContext();
     if (!matchCtx || matchCtx.endedAt !== null) return;
 
@@ -175,6 +205,12 @@ export class MatchRoomDO extends DurableObject<Env> {
 
     matchCtx.lastActivityAt = now;
     matchCtx.inactivityWarned = false;
+    if (userId) {
+      matchCtx.userLastSeen = {
+        ...(matchCtx.userLastSeen || {}),
+        [userId]: now,
+      };
+    }
     this.matchContext = matchCtx;
     await this.ctx.storage.put("matchContext", matchCtx);
     await this.syncRoomAlarm();
@@ -214,6 +250,10 @@ export class MatchRoomDO extends DurableObject<Env> {
             userB: body.userB,
             createdAt: now,
             lastActivityAt: now,
+            userLastSeen: {
+              ...(body.userA ? { [body.userA]: now } : {}),
+              ...(body.userB ? { [body.userB]: now } : {}),
+            },
             endedAt: null,
           };
           this.matchContext = matchCtx;
@@ -243,24 +283,30 @@ export class MatchRoomDO extends DurableObject<Env> {
       let matchCtx = await this.getMatchContext();
 
       // Check participant authorization & enforce strict 2-user capacity
+      const now = Date.now();
       if (!matchCtx) {
-        const now = Date.now();
         matchCtx = {
           matchId,
           userA: userId,
           userB: "",
           createdAt: now,
           lastActivityAt: now,
+          userLastSeen: { [userId]: now },
           endedAt: null,
         };
         this.matchContext = matchCtx;
         await this.ctx.storage.put("matchContext", matchCtx);
       } else if (!matchCtx.userB && matchCtx.userA !== userId && matchCtx.endedAt === null) {
         matchCtx.userB = userId;
+        matchCtx.userLastSeen = { ...(matchCtx.userLastSeen || {}), [userId]: now };
         this.matchContext = matchCtx;
         await this.ctx.storage.put("matchContext", matchCtx);
       } else if (userId !== matchCtx.userA && userId !== matchCtx.userB) {
         return new Response("Unauthorized: Match room is full (maximum 2 participants)", { status: 403 });
+      } else if (matchCtx.endedAt === null) {
+        matchCtx.userLastSeen = { ...(matchCtx.userLastSeen || {}), [userId]: now };
+        this.matchContext = matchCtx;
+        this.ctx.waitUntil(this.ctx.storage.put("matchContext", matchCtx));
       }
 
       // If match already ended while user was backgrounded, accept briefly to deliver exact end reason cleanly
@@ -559,6 +605,17 @@ export class MatchRoomDO extends DurableObject<Env> {
       return;
     }
 
+    const lastSeenMap = matchCtx.userLastSeen || {};
+    for (const uid of [matchCtx.userA, matchCtx.userB]) {
+      if (uid && !(uid in remainingGrace)) {
+        const seenAt = lastSeenMap[uid] || matchCtx.createdAt;
+        if (now >= seenAt + STALE_HEARTBEAT_MS) {
+          await this.endSessionForDisconnect(uid);
+          return;
+        }
+      }
+    }
+
     const lastActivity = matchCtx.lastActivityAt || matchCtx.createdAt;
     if (now >= lastActivity + INACTIVITY_TIMEOUT_MS) {
       await this.endSessionForInactivity();
@@ -586,18 +643,21 @@ export class MatchRoomDO extends DurableObject<Env> {
     try {
       const data = typeof message === "string" ? JSON.parse(message) : {};
 
-      // Keepalive ping/pong handler
+      const attachment = ws.deserializeAttachment() as SocketAttachment | null;
+      const currentSocketId = attachment?.socketId;
+      const senderTags = this.ctx.getTags(ws);
+      const senderId = senderTags[0] || attachment?.userId || "";
+
+      // Keepalive ping/pong handler (updates liveness without resetting 3m chat inactivity)
       if (data.type === "ping") {
+        if (senderId) {
+          this.ctx.waitUntil(this.recordUserHeartbeat(senderId));
+        }
         try {
           ws.send(JSON.stringify({ type: "pong", timestamp: Date.now() }));
         } catch {}
         return;
       }
-
-      const attachment = ws.deserializeAttachment() as SocketAttachment | null;
-      const currentSocketId = attachment?.socketId;
-      const senderTags = this.ctx.getTags(ws);
-      const senderId = senderTags[0] || attachment?.userId || "";
 
       if (!senderId) return;
 
@@ -655,7 +715,7 @@ export class MatchRoomDO extends DurableObject<Env> {
 
         const msgId = `msg_${crypto.randomUUID()}`;
         const now = Date.now();
-        await this.touchActivity(true);
+        await this.touchActivity(true, senderId);
 
         // Parse & validate optional replyTo payload
         let replyTo: { id: string; senderId: string; senderName?: string; text: string } | undefined = undefined;
@@ -741,7 +801,7 @@ export class MatchRoomDO extends DurableObject<Env> {
         const messageId = String(data.messageId || "").trim();
         const emoji = String(data.emoji || "").trim();
         if (!messageId || !emoji) return;
-        await this.touchActivity(true);
+        await this.touchActivity(true, senderId);
         this.ctx.waitUntil(this.toggleRoomHistoryReaction(messageId, emoji, senderId));
 
         const payload = JSON.stringify({
@@ -778,7 +838,7 @@ export class MatchRoomDO extends DurableObject<Env> {
         }
       } else if (data.type === "typing_start" || data.type === "typing_stop") {
         if (data.type === "typing_start") {
-          await this.touchActivity(false);
+          await this.touchActivity(false, senderId);
         }
         const payload = JSON.stringify({
           type: data.type,
@@ -917,7 +977,12 @@ export class MatchRoomDO extends DurableObject<Env> {
     const activeSockets = this.ctx.getWebSockets();
     for (const socket of activeSockets) {
       const targetAttachment = socket.deserializeAttachment() as SocketAttachment | null;
-      if (targetAttachment?.userId !== disconnectedUserId) {
+      if (targetAttachment?.userId === disconnectedUserId) {
+        try {
+          socket.serializeAttachment(null);
+          socket.close(1000, "Disconnected");
+        } catch {}
+      } else {
         try {
           socket.send(payload);
         } catch (e) {
