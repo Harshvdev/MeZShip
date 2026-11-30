@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { createClient, completeUrlAuthCallback } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import { getApiUrl } from "@/lib/api";
 
@@ -81,11 +81,12 @@ export function useAuth() {
 
     async function initAuth() {
       try {
-        const { data, error: sessionErr } = await supabase.auth.getSession();
+        const { session: initialSession, sessionError, urlErrorMessage } =
+          await completeUrlAuthCallback(supabase);
         if (!isMounted) return;
 
-        if (data?.session) {
-          let session = data.session;
+        if (initialSession) {
+          let session = initialSession;
           // Auto-refresh expired or nearly expired tokens
           const now = Math.floor(Date.now() / 1000);
           if (session.expires_at && session.expires_at < now + 60) {
@@ -112,13 +113,20 @@ export function useAuth() {
           await fetchProfile(session.access_token, session.user.id);
         } else {
           // If explicitly unauthenticated and no session error
-          if (!sessionErr) {
+          if (!sessionError) {
             setUser(null);
             setProfile(null);
             setToken(null);
             clearCachedProfile();
           }
           if (isMounted) setLoading(false);
+          if (
+            urlErrorMessage &&
+            typeof window !== "undefined" &&
+            !window.location.pathname.startsWith("/auth")
+          ) {
+            window.location.replace(`/auth?error=${encodeURIComponent(urlErrorMessage)}`);
+          }
         }
       } catch (err) {
         console.error("Auth init error:", err);

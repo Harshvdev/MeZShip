@@ -1,20 +1,31 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
-import { Mail, Shield, ArrowRight, Loader2, Radio } from "lucide-react";
+import { createClient, createEmailOtpClient } from "@/lib/supabase/client";
+import { Mail, Shield, ArrowRight, Loader2, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "@/components/common/Logo";
 import { ThemeToggle } from "@/components/common/ThemeToggle";
 
 export default function AuthPage() {
   const [email, setEmail] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [showOtpInput, setShowOtpInput] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const supabase = createClient();
   const router = useRouter();
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const errMsg = params.get("error_description") || params.get("error");
+    if (errMsg) {
+      setError(errMsg);
+    }
+  }, []);
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -25,7 +36,9 @@ export default function AuthPage() {
     setMessage(null);
 
     try {
-      const { error: signInError } = await supabase.auth.signInWithOtp({
+      // Send magic link without browser-bound PKCE verifier so links work across WebViews/devices
+      const emailClient = createEmailOtpClient();
+      const { error: signInError } = await emailClient.auth.signInWithOtp({
         email: email.trim(),
         options: {
           emailRedirectTo: `${window.location.origin}/`,
@@ -39,6 +52,30 @@ export default function AuthPage() {
       }
     } catch (err: any) {
       setError(err?.message || "Failed to dispatch auth link.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !otpCode.trim()) return;
+
+    setLoading(true);
+    setError(null);
+    try {
+      const { error: verifyErr } = await supabase.auth.verifyOtp({
+        email: email.trim(),
+        token: otpCode.trim(),
+        type: "email",
+      });
+      if (verifyErr) {
+        setError(verifyErr.message);
+      } else {
+        router.replace("/");
+      }
+    } catch (err: any) {
+      setError(err?.message || "Failed to verify OTP code.");
     } finally {
       setLoading(false);
     }
@@ -163,6 +200,42 @@ export default function AuthPage() {
             )}
           </button>
         </form>
+
+        {message && (
+          <div className="mt-3 text-center">
+            <button
+              type="button"
+              onClick={() => setShowOtpInput((v) => !v)}
+              className="font-mono text-[11px] text-ash hover:text-signal transition-colors underline underline-offset-4"
+            >
+              {showOtpInput ? "Hide 6-digit code input" : "Have a 6-digit code instead?"}
+            </button>
+
+            {showOtpInput && (
+              <form onSubmit={handleVerifyOtp} className="mt-3 space-y-2 text-left">
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    placeholder="Enter 6-digit email code"
+                    required
+                    className="w-full pl-9 pr-4 py-2 rounded-lg bg-surface-raised border border-line focus:border-signal focus:outline-none text-xs sm:text-sm text-paper placeholder-ash/50 transition-colors font-mono"
+                  />
+                  <KeyRound className="w-4 h-4 text-ash absolute left-3 top-2.5" />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading || !otpCode.trim()}
+                  className="w-full py-2 px-4 rounded-lg bg-surface-raised hover:bg-surface border border-line-bright text-paper font-display font-semibold text-xs transition-colors disabled:opacity-50"
+                >
+                  Verify Code
+                </button>
+              </form>
+            )}
+          </div>
+        )}
 
         <div className="mt-6 pt-3 border-t border-line flex items-center justify-center gap-2 font-mono text-[10px] text-ash">
           <Shield className="w-3.5 h-3.5 text-signal" />
