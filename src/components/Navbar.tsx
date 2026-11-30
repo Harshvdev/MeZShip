@@ -84,7 +84,11 @@ export function Navbar({
       : null;
 
   return (
-    <header className="w-full border-b border-line bg-surface/90 backdrop-blur-md sticky top-0 z-40 shrink-0">
+    <header
+      className={`w-full border-b border-line bg-surface/90 backdrop-blur-md sticky top-0 z-40 shrink-0 ${
+        chatState === "MATCHED" ? "max-lg:[@media(max-height:540px)]:hidden" : ""
+      }`}
+    >
       <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
         {/* Left: Brand (existing Logo preserved) */}
         <Link

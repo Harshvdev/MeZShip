@@ -270,7 +270,11 @@ export function HomeView() {
       />
 
       {/* Main Viewport (non-scrollable; only chat message stream scrolls) */}
-      <main className="flex-1 min-h-0 w-full max-w-6xl mx-auto px-4 sm:px-6 py-2.5 sm:py-6 flex flex-col overflow-hidden">
+      <main
+        className={`flex-1 min-h-0 w-full max-w-6xl mx-auto flex flex-col overflow-hidden ${
+          isMatched ? "p-0 lg:px-6 lg:py-6" : "px-4 sm:px-6 py-2.5 sm:py-6"
+        }`}
+      >
         {/* BAN SCREEN STATE */}
         {isBanned ? (
           <div className="p-6 sm:p-8 rounded-2xl surface-card border-alert/30 text-center max-w-md mx-auto my-auto animate-fade-in">

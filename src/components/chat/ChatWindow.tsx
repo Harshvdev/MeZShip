@@ -54,8 +54,11 @@ export function ChatWindow({
   const [matchSeconds, setMatchSeconds] = useState(0);
   const [showSafetyMenu, setShowSafetyMenu] = useState(false);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const isNearBottomRef = useRef(true);
+  const lastContainerHeightRef = useRef<number | null>(null);
 
   // Live match elapsed timer
   useEffect(() => {
@@ -73,17 +76,71 @@ export function ChatWindow({
     }
   }, [partnerLeaveReason]);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (behavior === "auto") {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isNearBottomRef.current = distanceFromBottom < 80;
+  }, []);
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, isPartnerTyping]);
+    scrollToBottom("smooth");
+  }, [messages, isPartnerTyping, scrollToBottom]);
+
+  // Keep latest message visible when mobile virtual keyboard opens / shrinks viewport
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    lastContainerHeightRef.current = el.clientHeight;
+
+    const pinOnShrink = () => {
+      if (!scrollContainerRef.current) return;
+      if (isNearBottomRef.current || document.activeElement === inputRef.current) {
+        scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      }
+    };
+
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver((entries) => {
+            const entry = entries[0];
+            if (!entry) return;
+            const nextHeight = entry.contentRect.height;
+            const prevHeight = lastContainerHeightRef.current;
+            lastContainerHeightRef.current = nextHeight;
+            if (prevHeight !== null && nextHeight < prevHeight) {
+              requestAnimationFrame(pinOnShrink);
+            }
+          })
+        : null;
+
+    resizeObserver?.observe(el);
+
+    const vv = window.visualViewport;
+    const handleViewportResize = () => {
+      requestAnimationFrame(pinOnShrink);
+    };
+    vv?.addEventListener("resize", handleViewportResize);
+
+    return () => {
+      resizeObserver?.disconnect();
+      vv?.removeEventListener("resize", handleViewportResize);
+    };
+  }, []);
 
   const handleReply = useCallback((message: ChatMessage) => {
     setReplyingTo(message);
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
   }, []);
 
   const handleScrollToMessage = useCallback((messageId: string) => {
@@ -124,6 +181,14 @@ export function ChatWindow({
     onSendMessage(inputText, replyPayload);
     setInputText("");
     setReplyingTo(null);
+    isNearBottomRef.current = true;
+
+    // Keep mobile virtual keyboard open across consecutive messages
+    inputRef.current?.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
+      scrollToBottom("auto");
+    });
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -131,6 +196,11 @@ export function ChatWindow({
       e.preventDefault();
       e.stopPropagation();
       setReplyingTo(null);
+      return;
+    }
+
+    if (e.key === "Enter" && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) {
+      e.preventDefault();
     }
   };
 
@@ -142,9 +212,9 @@ export function ChatWindow({
   const secs = (matchSeconds % 60).toString().padStart(2, "0");
 
   return (
-    <div className="flex flex-col h-full w-full rounded-2xl surface-card overflow-hidden animate-fade-in">
+    <div className="flex flex-col h-full w-full rounded-none border-x-0 border-b-0 lg:rounded-2xl lg:border surface-card overflow-hidden animate-fade-in">
       {/* Top Chat Header */}
-      <div className="shrink-0 px-3.5 sm:px-5 py-3 bg-surface border-b border-line flex items-center justify-between gap-2">
+      <div className="shrink-0 px-3 sm:px-5 py-2 sm:py-3 bg-surface border-b border-line flex items-center justify-between gap-2">
         {/* Left: Avatar Icon + Partner Name + Online Status */}
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="w-9 h-9 rounded-full bg-signal/10 border border-signal/20 flex items-center justify-center text-signal shrink-0">
@@ -276,9 +346,13 @@ export function ChatWindow({
       )}
 
       {/* Message Stream */}
-      <div className="flex-1 min-h-0 w-full p-3.5 sm:p-5 overflow-y-auto overflow-x-hidden flex flex-col">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 min-h-0 w-full p-2.5 sm:p-5 overflow-y-auto overflow-x-hidden flex flex-col touch-pan-y"
+      >
         {/* Thin inline Match Found banner on mobile — scrolls up naturally as messages pile up */}
-        <div className="lg:hidden mb-3 shrink-0 rounded-xl bg-signal/10 border border-signal/20 px-3 py-1.5 flex items-center justify-center gap-1.5 text-center">
+        <div className="lg:hidden mb-2 shrink-0 rounded-xl bg-signal/10 border border-signal/20 px-3 py-1 flex items-center justify-center gap-1.5 text-center">
           <span aria-hidden="true" className="text-xs">🎉</span>
           <span className="font-display text-xs font-semibold text-paper">
             Match Found!
@@ -286,9 +360,9 @@ export function ChatWindow({
         </div>
 
         {messages.length === 0 ? (
-          <div className="flex-1 min-h-[140px] flex flex-col items-center justify-center text-center p-4 text-ash text-xs">
-            <div className="w-10 h-10 rounded-full bg-signal/10 border border-signal/20 flex items-center justify-center text-signal mb-2.5">
-              <Radio className="w-5 h-5 animate-pulse" />
+          <div className="flex-1 min-h-[120px] flex flex-col items-center justify-center text-center p-3 text-ash text-xs">
+            <div className="w-9 h-9 rounded-full bg-signal/10 border border-signal/20 flex items-center justify-center text-signal mb-2">
+              <Radio className="w-4.5 h-4.5 animate-pulse" />
             </div>
             <p className="font-display font-semibold text-sm text-paper">
               Say hello to {partner?.displayName || "your match"}
@@ -298,7 +372,7 @@ export function ChatWindow({
             </p>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-1 sm:space-y-2">
             {messages.map((msg) => (
               <MessageBubble
                 key={msg.id}
@@ -367,21 +441,31 @@ export function ChatWindow({
       )}
 
       {/* Bottom Composer Bar (no + button) */}
-      <div className="px-3 sm:px-4 py-3 bg-surface border-t border-line flex items-center gap-2 min-w-0 w-full overflow-hidden">
+      <div className="px-2.5 sm:px-4 py-2 sm:py-3 bg-surface border-t border-line flex items-center gap-2 min-w-0 w-full overflow-hidden">
         <form
           onSubmit={handleSend}
           className="flex-1 flex items-center gap-2 min-w-0 overflow-hidden"
         >
+          <label htmlFor="chat-message-input" className="sr-only">
+            Message
+          </label>
           <input
             id="chat-message-input"
             name="chatMessage"
             autoComplete="off"
+            enterKeyHint="send"
             ref={inputRef}
             type="text"
             value={inputText}
             disabled={isPartnerLeft}
             onChange={handleInputChange}
             onKeyDown={handleInputKeyDown}
+            onFocus={() => {
+              isNearBottomRef.current = true;
+              scrollToBottom("auto");
+              setTimeout(() => scrollToBottom("auto"), 120);
+              setTimeout(() => scrollToBottom("auto"), 300);
+            }}
             onInput={(e) => {
               const val = (e.target as HTMLInputElement).value;
               if (onTypingChange && !partnerLeaveReason) {
@@ -397,16 +481,23 @@ export function ChatWindow({
                 : "Type a message..."
             }
             maxLength={500}
-            className="w-full min-w-0 px-3.5 py-2.5 rounded-xl bg-surface-raised border border-line focus:border-signal focus:outline-none text-xs sm:text-sm text-paper placeholder-ash/60 transition-colors disabled:opacity-40"
+            className="w-full min-w-0 px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl bg-surface-raised border border-line focus:border-signal focus:outline-none text-base sm:text-sm text-paper placeholder-ash/60 transition-colors disabled:opacity-40"
           />
           <button
             type="submit"
-            disabled={!inputText.trim() || isPartnerLeft}
-            className="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-signal text-on-signal hover:bg-signal/90 disabled:opacity-90 disabled:hover:bg-signal disabled:cursor-default transition-all shrink-0 font-medium shadow-xs"
+            disabled={isPartnerLeft}
+            aria-disabled={!inputText.trim() || isPartnerLeft}
+            onPointerDown={(e) => e.preventDefault()}
+            onMouseDown={(e) => e.preventDefault()}
+            className={`min-w-[44px] min-h-[40px] sm:min-h-[44px] px-3 sm:px-3.5 rounded-xl bg-signal text-on-signal transition-all shrink-0 font-medium shadow-xs flex items-center justify-center ${
+              !inputText.trim() || isPartnerLeft
+                ? "opacity-90 cursor-default"
+                : "hover:bg-signal/90 active:scale-95"
+            }`}
             title="Send message"
             aria-label="Send message"
           >
-            <Send className="w-4 h-4" />
+            <Send className="w-4 h-4" aria-hidden="true" />
           </button>
         </form>
       </div>

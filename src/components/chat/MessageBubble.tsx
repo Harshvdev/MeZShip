@@ -167,7 +167,7 @@ export const MessageBubble = memo(function MessageBubble({
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchCancel}
-      className={`group relative flex flex-col mb-2.5 animate-slide-up transition-colors duration-500 rounded-xl w-full min-w-0 max-w-full ${
+      className={`group relative flex flex-col mb-1 sm:mb-2 animate-slide-up transition-colors duration-500 rounded-xl w-full min-w-0 max-w-full ${
         isSelf ? "items-end" : "items-start"
       }`}
     >
@@ -205,7 +205,7 @@ export const MessageBubble = memo(function MessageBubble({
       >
         {/* Message Bubble Body */}
         <div
-          className={`max-w-[85%] sm:max-w-[75%] min-w-0 px-3.5 py-2 rounded-2xl text-sm leading-relaxed [overflow-wrap:anywhere] [word-break:break-word] break-words font-body select-text ${
+          className={`max-w-[85%] sm:max-w-[75%] min-w-0 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-2xl text-sm leading-relaxed [overflow-wrap:anywhere] [word-break:break-word] break-words font-body select-text ${
             isSelf
               ? "bg-bubble-self text-bubble-self-text font-medium rounded-br-sm shadow-xs"
               : "bg-bubble-partner text-paper border border-line rounded-bl-sm shadow-xs"
@@ -334,7 +334,7 @@ export const MessageBubble = memo(function MessageBubble({
       )}
 
       {/* Timestamp & Delivery State Badge */}
-      <div className="flex items-center gap-1 font-mono text-[10px] text-ash/85 mt-1 px-1 tracking-tight">
+      <div className="flex items-center gap-1 font-mono text-[10px] text-ash/85 mt-0.5 sm:mt-1 px-1 tracking-tight">
         <span suppressHydrationWarning>{timeString}</span>
         {isSelf && (
           <>
