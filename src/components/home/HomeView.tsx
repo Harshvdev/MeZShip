@@ -115,9 +115,18 @@ export function HomeView() {
       fetchStats();
     }, 12000);
 
+    const handleVisibilityRefresh = () => {
+      if (document.visibilityState === "visible") {
+        sendHeartbeat();
+        fetchStats();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityRefresh);
+
     return () => {
       isMounted = false;
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityRefresh);
     };
   }, [token, authLoading, setOnlineCount]);
 

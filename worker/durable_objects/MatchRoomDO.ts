@@ -5,12 +5,20 @@ interface MessageRateBucket {
   timestamps: number[];
 }
 
+type EndReason = "skip" | "leave" | "disconnect";
+
 interface MatchContext {
   matchId: string;
   userA: string;
   userB: string;
   createdAt: number;
   endedAt: number | null;
+  endReason?: EndReason;
+}
+
+interface PendingMessage {
+  payload: string;
+  senderId: string;
 }
 
 interface SocketAttachment {
@@ -20,10 +28,13 @@ interface SocketAttachment {
   matchId: string;
 }
 
+// Grace period before treating a mobile background/network drop as a permanent disconnect (2 minutes)
+const DISCONNECT_GRACE_MS = 120_000;
+const MAX_PENDING_MESSAGES = 30;
+
 export class MatchRoomDO extends DurableObject<Env> {
   private rateLimits: Map<string, MessageRateBucket> = new Map();
   private matchContext: MatchContext | null = null;
-  private pendingMessages: Array<{ payload: string; senderId: string }> = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -34,6 +45,52 @@ export class MatchRoomDO extends DurableObject<Env> {
       this.matchContext = (await this.ctx.storage.get<MatchContext>("matchContext")) || null;
     }
     return this.matchContext;
+  }
+
+  private async getPendingMessages(): Promise<PendingMessage[]> {
+    return (await this.ctx.storage.get<PendingMessage[]>("pendingMessages")) || [];
+  }
+
+  private async setPendingMessages(items: PendingMessage[]): Promise<void> {
+    if (items.length === 0) {
+      await this.ctx.storage.delete("pendingMessages");
+    } else {
+      await this.ctx.storage.put("pendingMessages", items.slice(-MAX_PENDING_MESSAGES));
+    }
+  }
+
+  private async getDisconnectGrace(): Promise<Record<string, number>> {
+    return (await this.ctx.storage.get<Record<string, number>>("disconnectGrace")) || {};
+  }
+
+  private async syncGraceAlarm(grace: Record<string, number>): Promise<void> {
+    const keys = Object.keys(grace);
+    if (keys.length === 0) {
+      await this.ctx.storage.delete("disconnectGrace");
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    await this.ctx.storage.put("disconnectGrace", grace);
+    const earliest = Math.min(...Object.values(grace));
+    await this.ctx.storage.setAlarm(earliest);
+  }
+
+  private async clearUserGrace(userId: string): Promise<void> {
+    const grace = await this.getDisconnectGrace();
+    if (userId in grace) {
+      delete grace[userId];
+      await this.syncGraceAlarm(grace);
+    }
+  }
+
+  private hasOpenSocketForUser(userId: string, excludeWs?: WebSocket): boolean {
+    const sockets = this.ctx.getWebSockets(userId);
+    return sockets.some((s) => {
+      if (excludeWs && s === excludeWs) return false;
+      if (s.readyState !== 1) return false;
+      const att = s.deserializeAttachment() as SocketAttachment | null;
+      return Boolean(att && att.userId === userId);
+    });
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -76,11 +133,6 @@ export class MatchRoomDO extends DurableObject<Env> {
 
       let matchCtx = await this.getMatchContext();
 
-      // Check if match session has already ended
-      if (matchCtx && matchCtx.endedAt !== null) {
-        return new Response("Match session has already ended", { status: 410 });
-      }
-
       // Check participant authorization & enforce strict 2-user capacity
       if (!matchCtx) {
         matchCtx = {
@@ -92,13 +144,37 @@ export class MatchRoomDO extends DurableObject<Env> {
         };
         this.matchContext = matchCtx;
         await this.ctx.storage.put("matchContext", matchCtx);
-      } else if (!matchCtx.userB && matchCtx.userA !== userId) {
+      } else if (!matchCtx.userB && matchCtx.userA !== userId && matchCtx.endedAt === null) {
         matchCtx.userB = userId;
         this.matchContext = matchCtx;
         await this.ctx.storage.put("matchContext", matchCtx);
       } else if (userId !== matchCtx.userA && userId !== matchCtx.userB) {
         return new Response("Unauthorized: Match room is full (maximum 2 participants)", { status: 403 });
       }
+
+      // If match already ended while user was backgrounded, accept briefly to deliver exact end reason cleanly
+      if (matchCtx.endedAt !== null) {
+        const pair = new WebSocketPair();
+        const [client, server] = Object.values(pair);
+        server.serializeAttachment(null);
+        this.ctx.acceptWebSocket(server);
+        queueMicrotask(() => {
+          try {
+            server.send(
+              JSON.stringify({
+                type: "partner_skipped",
+                reason: matchCtx?.endReason || "disconnect",
+                message: "The chat session has ended.",
+              })
+            );
+            server.close(1000, "Session ended");
+          } catch {}
+        });
+        return new Response(null, { status: 101, webSocket: client });
+      }
+
+      // Clear any pending background-disconnect grace timer for this returning user
+      await this.clearUserGrace(userId);
 
       // Deduplicate active sockets for this user in this room (close any older socket for this user)
       const existingSockets = this.ctx.getWebSockets(userId);
@@ -118,7 +194,22 @@ export class MatchRoomDO extends DurableObject<Env> {
       server.serializeAttachment(attachment);
       this.ctx.acceptWebSocket(server, [userId, socketId]);
 
-      // If both participants are connected, broadcast connected notification on next microtask after 101 handshake completes
+      // Read buffered messages before microtask so any messages sent while user was away replay reliably
+      const buffered = await this.getPendingMessages();
+      const forThisUser: PendingMessage[] = [];
+      const remaining: PendingMessage[] = [];
+      for (const item of buffered) {
+        if (item.senderId !== userId) {
+          forThisUser.push(item);
+        } else {
+          remaining.push(item);
+        }
+      }
+      if (forThisUser.length > 0) {
+        await this.setPendingMessages(remaining);
+      }
+
+      // Deliver chat_ready, replay buffered messages, and broadcast connected notification on next microtask
       queueMicrotask(() => {
         try {
           server.send(
@@ -129,19 +220,10 @@ export class MatchRoomDO extends DurableObject<Env> {
             })
           );
 
-          // Replay any buffered messages sent by partner before this user joined
-          if (this.pendingMessages.length > 0) {
-            const remaining: Array<{ payload: string; senderId: string }> = [];
-            for (const item of this.pendingMessages) {
-              if (item.senderId !== userId) {
-                try {
-                  server.send(item.payload);
-                } catch {}
-              } else {
-                remaining.push(item);
-              }
-            }
-            this.pendingMessages = remaining;
+          for (const item of forThisUser) {
+            try {
+              server.send(item.payload);
+            } catch {}
           }
 
           const activeSockets = this.ctx.getWebSockets();
@@ -206,19 +288,25 @@ export class MatchRoomDO extends DurableObject<Env> {
     if (url.pathname === "/end_room" && request.method === "POST") {
       try {
         const body: { reason?: string; initiatorId?: string } = await request.json();
+        const reason: EndReason = body.reason === "reported" ? "leave" : "disconnect";
         const matchCtx = await this.getMatchContext();
         if (matchCtx && !matchCtx.endedAt) {
           matchCtx.endedAt = Date.now();
+          matchCtx.endReason = reason;
           await this.ctx.storage.put("matchContext", matchCtx);
         }
+        await this.syncGraceAlarm({});
+        await this.setPendingMessages([]);
+
         this.broadcast({
           type: "partner_skipped",
-          reason: body.reason === "reported" ? "leave" : "disconnect",
+          reason,
           message: "The chat session has ended.",
         });
         const sockets = this.ctx.getWebSockets();
         for (const ws of sockets) {
           try {
+            ws.serializeAttachment(null);
             ws.close(1000, "Session ended");
           } catch {}
         }
@@ -229,6 +317,40 @@ export class MatchRoomDO extends DurableObject<Env> {
     }
 
     return new Response("MatchRoomDO Active", { status: 200 });
+  }
+
+  async alarm() {
+    const matchCtx = await this.getMatchContext();
+    const grace = await this.getDisconnectGrace();
+
+    if (!matchCtx || matchCtx.endedAt !== null) {
+      await this.syncGraceAlarm({});
+      await this.setPendingMessages([]);
+      return;
+    }
+
+    const now = Date.now();
+    let disconnectedUserId: string | null = null;
+    const remainingGrace: Record<string, number> = {};
+
+    for (const [uid, deadline] of Object.entries(grace)) {
+      if (this.hasOpenSocketForUser(uid)) {
+        // User reconnected before alarm fired
+        continue;
+      }
+      if (now >= deadline) {
+        disconnectedUserId = uid;
+      } else {
+        remainingGrace[uid] = deadline;
+      }
+    }
+
+    if (disconnectedUserId) {
+      await this.endSessionForDisconnect(disconnectedUserId);
+      return;
+    }
+
+    await this.syncGraceAlarm(remainingGrace);
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
@@ -329,11 +451,11 @@ export class MatchRoomDO extends DurableObject<Env> {
           }
         }
 
-        // If partner has not yet completed WebSocket handshake, buffer message to replay upon connection
+        // If partner is temporarily backgrounded or mid-handshake, buffer message in DO storage
         if (!forwardedToOther) {
-          if (this.pendingMessages.length < 20) {
-            this.pendingMessages.push({ payload, senderId });
-          }
+          const existing = await this.getPendingMessages();
+          existing.push({ payload, senderId });
+          await this.setPendingMessages(existing);
         }
 
         // Always acknowledge receipt directly to sender socket
@@ -365,6 +487,7 @@ export class MatchRoomDO extends DurableObject<Env> {
 
         const activeSockets = this.ctx.getWebSockets();
         for (const socket of activeSockets) {
+          if (socket.readyState !== 1) continue;
           const targetAttachment = socket.deserializeAttachment() as SocketAttachment | null;
           const isCurrentSocket = currentSocketId
             ? targetAttachment?.socketId === currentSocketId
@@ -385,6 +508,7 @@ export class MatchRoomDO extends DurableObject<Env> {
         });
         const activeSockets = this.ctx.getWebSockets();
         for (const socket of activeSockets) {
+          if (socket.readyState !== 1) continue;
           const targetTags = this.ctx.getTags(socket);
           const targetAttachment = socket.deserializeAttachment() as SocketAttachment | null;
           const targetSocketId = targetTags[1] || targetAttachment?.socketId;
@@ -413,41 +537,75 @@ export class MatchRoomDO extends DurableObject<Env> {
 
   async webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean) {
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
-    // If attachment was explicitly cleared (e.g. replaced by newer connection or cleanly detached), ignore
+    // If attachment was explicitly cleared (e.g. replaced by newer connection or cleanly ended), ignore
     if (!attachment || !attachment.userId) {
       return;
     }
 
     const userId = attachment.userId;
-    // Clear attachment so it won't be reused
     try {
       ws.serializeAttachment(null);
     } catch {}
 
-    // Check if this user still has active sockets in this room (e.g. fast reconnection/replacement)
-    const remainingSockets = this.ctx.getWebSockets(userId);
-    const hasOtherActiveSocket = remainingSockets.some((s) => {
-      if (s === ws) return false;
-      const att = s.deserializeAttachment() as SocketAttachment | null;
-      return Boolean(att && att.userId === userId);
-    });
-
-    if (hasOtherActiveSocket) {
-      // User is still connected on another socket in this room
+    const matchCtx = await this.getMatchContext();
+    if (!matchCtx || matchCtx.endedAt !== null) {
       return;
     }
 
-    await this.handleSkip(ws, userId, "disconnect");
+    if (this.hasOpenSocketForUser(userId, ws)) {
+      return;
+    }
+
+    // Hold the room open during DISCONNECT_GRACE_MS so mobile users pressing Home / switching apps can resume seamlessly
+    const grace = await this.getDisconnectGrace();
+    grace[userId] = Date.now() + DISCONNECT_GRACE_MS;
+    await this.syncGraceAlarm(grace);
   }
 
-  private async handleSkip(sourceWs: WebSocket, initiatorId: string, reason: "skip" | "leave" | "disconnect" = "skip") {
+  private async endSessionForDisconnect(disconnectedUserId: string) {
     const matchCtx = await this.getMatchContext();
     if (matchCtx && !matchCtx.endedAt) {
       matchCtx.endedAt = Date.now();
+      matchCtx.endReason = "disconnect";
       try {
         await this.ctx.storage.put("matchContext", matchCtx);
       } catch {}
     }
+
+    await this.syncGraceAlarm({});
+    await this.setPendingMessages([]);
+
+    const payload = JSON.stringify({
+      type: "partner_skipped",
+      reason: "disconnect",
+      message: "Your partner disconnected.",
+    });
+
+    const activeSockets = this.ctx.getWebSockets();
+    for (const socket of activeSockets) {
+      const targetAttachment = socket.deserializeAttachment() as SocketAttachment | null;
+      if (targetAttachment?.userId !== disconnectedUserId) {
+        try {
+          socket.send(payload);
+        } catch (e) {
+          console.error("Error notifying partner of disconnect:", e);
+        }
+      }
+    }
+  }
+
+  private async handleSkip(sourceWs: WebSocket, initiatorId: string, reason: EndReason = "skip") {
+    const matchCtx = await this.getMatchContext();
+    if (matchCtx && !matchCtx.endedAt) {
+      matchCtx.endedAt = Date.now();
+      matchCtx.endReason = reason;
+      try {
+        await this.ctx.storage.put("matchContext", matchCtx);
+      } catch {}
+    }
+
+    await this.syncGraceAlarm({});
+    await this.setPendingMessages([]);
 
     let defaultMsg = "Your partner skipped the chat.";
     if (reason === "leave") {

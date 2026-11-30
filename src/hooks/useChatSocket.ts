@@ -82,7 +82,11 @@ export function useChatSocket(
   const userLatRef = useRef<number | null>(userLat);
   const userLngRef = useRef<number | null>(userLng);
   const activeMatchIdRef = useRef<string | null>(null);
+  const chatStateRef = useRef<ChatState>(chatState);
+  const partnerLeaveReasonRef = useRef<"skip" | "leave" | "disconnect" | null>(partnerLeaveReason);
   const autoReconnectTimerRef = useRef<any>(null);
+  const roomResumeTimerRef = useRef<any>(null);
+  const roomReconnectAttemptsRef = useRef<number>(0);
   const isManualReconnectingRef = useRef<boolean>(false);
   const pingIntervalRef = useRef<any>(null);
   const watchdogIntervalRef = useRef<any>(null);
@@ -92,6 +96,9 @@ export function useChatSocket(
   const isClientTypingRef = useRef<boolean>(false);
   const lastTypingSentRef = useRef<number>(0);
   const pendingAcksRef = useRef<Map<string, any>>(new Map());
+
+  chatStateRef.current = chatState;
+  partnerLeaveReasonRef.current = partnerLeaveReason;
 
   // Exclusion refs: session-scoped reports and persistent blocks
   const sessionReportedUsersRef = useRef<Set<string>>(new Set());
@@ -223,6 +230,10 @@ export function useChatSocket(
       clearTimeout(autoReconnectTimerRef.current);
       autoReconnectTimerRef.current = null;
     }
+    if (roomResumeTimerRef.current) {
+      clearTimeout(roomResumeTimerRef.current);
+      roomResumeTimerRef.current = null;
+    }
     if (partnerTypingTimeoutRef.current) {
       clearTimeout(partnerTypingTimeoutRef.current);
       partnerTypingTimeoutRef.current = null;
@@ -254,7 +265,7 @@ export function useChatSocket(
 
     if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
     pingIntervalRef.current = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ws.readyState === WebSocket.OPEN && document.visibilityState !== "hidden") {
         try {
           ws.send(JSON.stringify({ type: "ping" }));
         } catch (e) {
@@ -266,6 +277,11 @@ export function useChatSocket(
     if (watchdogIntervalRef.current) clearInterval(watchdogIntervalRef.current);
     watchdogIntervalRef.current = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
+        // Mobile browsers freeze/throttle JS timers in Recents/background; do not kill the socket while hidden
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          lastHeartbeatResponseRef.current = Date.now();
+          return;
+        }
         if (Date.now() - lastHeartbeatResponseRef.current > 25000) {
           console.warn("WebSocket watchdog timeout: no traffic in 25s. Reconnecting...");
           try {
@@ -319,9 +335,15 @@ export function useChatSocket(
   );
 
   const connectToRoom = useCallback(
-    (matchId: string) => {
+    (matchId: string, isResume = false) => {
+      isManualReconnectingRef.current = true;
       closeCurrentSocket();
-      setPartnerLeaveReason(null);
+      isManualReconnectingRef.current = false;
+
+      if (!isResume) {
+        setPartnerLeaveReason(null);
+        roomReconnectAttemptsRef.current = 0;
+      }
       activeMatchIdRef.current = matchId;
 
       const wsUrl = `${getWsBaseUrl(`/ws/room/${matchId}`)}?userId=${encodeURIComponent(
@@ -333,16 +355,66 @@ export function useChatSocket(
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
+      const scheduleRoomReconnect = () => {
+        if (
+          isManualReconnectingRef.current ||
+          partnerLeaveReasonRef.current ||
+          chatStateRef.current !== "MATCHED" ||
+          activeMatchIdRef.current !== matchId
+        ) {
+          return;
+        }
+        // Wait passively while backgrounded; visibilitychange/focus/pageshow resumes immediately
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          return;
+        }
+        if (roomResumeTimerRef.current) return;
+
+        if (roomReconnectAttemptsRef.current >= 15) {
+          setPartnerLeaveReason("disconnect");
+          setChatState("PARTNER_SKIPPED");
+          setStatusMessage("Connection lost. Please try matching again.");
+          return;
+        }
+
+        roomReconnectAttemptsRef.current += 1;
+        const delay = Math.min(5000, Math.round(700 * Math.pow(1.35, roomReconnectAttemptsRef.current - 1)));
+        setStatusMessage("Reconnecting to chat...");
+        roomResumeTimerRef.current = setTimeout(() => {
+          roomResumeTimerRef.current = null;
+          if (
+            chatStateRef.current === "MATCHED" &&
+            activeMatchIdRef.current === matchId &&
+            !partnerLeaveReasonRef.current
+          ) {
+            connectToRoom(matchId, true);
+          }
+        }, delay);
+      };
+
       const connectionWatchdog = setTimeout(() => {
         if (ws.readyState !== WebSocket.OPEN) {
-          console.warn("Room connection timed out. Reconnecting to queue...");
-          closeCurrentSocket();
-          startMatching(currentRadiusRef.current);
+          if (isResume || chatStateRef.current === "MATCHED") {
+            console.warn("Room resume timed out. Retrying room connection...");
+            isManualReconnectingRef.current = true;
+            closeCurrentSocket();
+            isManualReconnectingRef.current = false;
+            scheduleRoomReconnect();
+          } else {
+            console.warn("Room connection timed out. Reconnecting to queue...");
+            closeCurrentSocket();
+            startMatching(currentRadiusRef.current);
+          }
         }
       }, 8000);
 
       ws.onopen = () => {
         clearTimeout(connectionWatchdog);
+        roomReconnectAttemptsRef.current = 0;
+        if (roomResumeTimerRef.current) {
+          clearTimeout(roomResumeTimerRef.current);
+          roomResumeTimerRef.current = null;
+        }
         startHeartbeat(ws);
       };
 
@@ -449,6 +521,10 @@ export function useChatSocket(
               clearTimeout(partnerTypingTimeoutRef.current);
               partnerTypingTimeoutRef.current = null;
             }
+            if (roomResumeTimerRef.current) {
+              clearTimeout(roomResumeTimerRef.current);
+              roomResumeTimerRef.current = null;
+            }
             setPartnerLeaveReason(data.reason || "skip");
             setChatState("PARTNER_SKIPPED");
             if (data.reason === "leave") {
@@ -463,7 +539,7 @@ export function useChatSocket(
               updateMatchLogEnd(activeMatchIdRef.current, data.reason || "skip");
             }
 
-            if (data.reason === "skip" || data.reason === "disconnect") {
+            if (!isResume && (data.reason === "skip" || data.reason === "disconnect")) {
               if (autoReconnectTimerRef.current) clearTimeout(autoReconnectTimerRef.current);
               autoReconnectTimerRef.current = setTimeout(() => {
                 autoReconnectTimerRef.current = null;
@@ -476,7 +552,7 @@ export function useChatSocket(
         }
       };
 
-      ws.onclose = (event) => {
+      ws.onclose = () => {
         clearTimeout(connectionWatchdog);
         setIsPartnerTyping(false);
         setMessages((prev) =>
@@ -485,27 +561,14 @@ export function useChatSocket(
         pendingAcksRef.current.forEach((t) => clearTimeout(t));
         pendingAcksRef.current.clear();
 
-        if (isManualReconnectingRef.current) {
+        if (isManualReconnectingRef.current || partnerLeaveReasonRef.current) {
           return;
         }
 
-        setChatState((prev) => {
-          if (prev === "MATCHED") {
-            setStatusMessage("Disconnected from room. Finding next partner...");
-            if (activeMatchIdRef.current) {
-              updateMatchLogEnd(activeMatchIdRef.current, "disconnect");
-            }
-            if (!autoReconnectTimerRef.current) {
-              autoReconnectTimerRef.current = setTimeout(() => {
-                autoReconnectTimerRef.current = null;
-                startMatching(currentRadiusRef.current);
-              }, 400);
-            }
-
-            return "PARTNER_SKIPPED";
-          }
-          return prev;
-        });
+        if (chatStateRef.current === "MATCHED" && activeMatchIdRef.current === matchId) {
+          scheduleRoomReconnect();
+          return;
+        }
       };
 
       ws.onerror = (err) => {
@@ -517,23 +580,14 @@ export function useChatSocket(
         pendingAcksRef.current.forEach((t) => clearTimeout(t));
         pendingAcksRef.current.clear();
 
-        if (isManualReconnectingRef.current) {
+        if (isManualReconnectingRef.current || partnerLeaveReasonRef.current) {
           return;
         }
 
-        setChatState((prev) => {
-          if (prev === "MATCHED") {
-            setStatusMessage("Room connection error. Searching for next match...");
-            if (!autoReconnectTimerRef.current) {
-              autoReconnectTimerRef.current = setTimeout(() => {
-                autoReconnectTimerRef.current = null;
-                startMatching(currentRadiusRef.current);
-              }, 500);
-            }
-            return "PARTNER_SKIPPED";
-          }
-          return prev;
-        });
+        if (chatStateRef.current === "MATCHED" && activeMatchIdRef.current === matchId) {
+          scheduleRoomReconnect();
+          return;
+        }
       };
     },
     [userId, displayName, token, closeCurrentSocket, startHeartbeat]
@@ -711,6 +765,9 @@ export function useChatSocket(
 
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
         setStatusMessage("Connection interrupted. Reconnecting...");
+        if (activeMatchIdRef.current && !partnerLeaveReasonRef.current) {
+          connectToRoom(activeMatchIdRef.current, true);
+        }
         return;
       }
 
@@ -770,7 +827,7 @@ export function useChatSocket(
         );
       }
     },
-    [userId, chatState, sendTyping]
+    [userId, chatState, sendTyping, connectToRoom]
   );
 
   const skip = useCallback(() => {
@@ -778,6 +835,10 @@ export function useChatSocket(
     if (autoReconnectTimerRef.current) {
       clearTimeout(autoReconnectTimerRef.current);
       autoReconnectTimerRef.current = null;
+    }
+    if (roomResumeTimerRef.current) {
+      clearTimeout(roomResumeTimerRef.current);
+      roomResumeTimerRef.current = null;
     }
     if (activeMatchIdRef.current) {
       updateMatchLogEnd(activeMatchIdRef.current, "self_skip");
@@ -797,6 +858,10 @@ export function useChatSocket(
     if (autoReconnectTimerRef.current) {
       clearTimeout(autoReconnectTimerRef.current);
       autoReconnectTimerRef.current = null;
+    }
+    if (roomResumeTimerRef.current) {
+      clearTimeout(roomResumeTimerRef.current);
+      roomResumeTimerRef.current = null;
     }
     if (activeMatchIdRef.current) {
       updateMatchLogEnd(activeMatchIdRef.current, "self_leave");
@@ -993,34 +1058,55 @@ export function useChatSocket(
   // Handle mobile backgrounding, sleep resume, and network recovery
   useEffect(() => {
     const handleNetworkOrVisibilityResume = () => {
-      if (document.visibilityState === "visible" || navigator.onLine) {
-        if (wsRef.current) {
-          if (wsRef.current.readyState === WebSocket.OPEN) {
-            try {
-              wsRef.current.send(JSON.stringify({ type: "ping" }));
-            } catch {}
-          } else if (
-            wsRef.current.readyState === WebSocket.CLOSED ||
-            wsRef.current.readyState === WebSocket.CLOSING
-          ) {
-            if (chatState === "SEARCHING") {
-              startMatching(currentRadiusRef.current);
-            }
+      if (document.visibilityState === "hidden") {
+        return;
+      }
+
+      lastHeartbeatResponseRef.current = Date.now();
+
+      if (
+        chatStateRef.current === "MATCHED" &&
+        activeMatchIdRef.current &&
+        !partnerLeaveReasonRef.current
+      ) {
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ type: "ping" }));
+          } catch {
+            connectToRoom(activeMatchIdRef.current, true);
           }
-        } else if (chatState === "SEARCHING") {
+        } else {
+          roomReconnectAttemptsRef.current = 0;
+          connectToRoom(activeMatchIdRef.current, true);
+        }
+        return;
+      }
+
+      if (chatStateRef.current === "SEARCHING") {
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ type: "ping" }));
+          } catch {
+            startMatching(currentRadiusRef.current);
+          }
+        } else {
           startMatching(currentRadiusRef.current);
         }
       }
     };
 
     window.addEventListener("online", handleNetworkOrVisibilityResume);
+    window.addEventListener("pageshow", handleNetworkOrVisibilityResume);
+    window.addEventListener("focus", handleNetworkOrVisibilityResume);
     document.addEventListener("visibilitychange", handleNetworkOrVisibilityResume);
 
     return () => {
       window.removeEventListener("online", handleNetworkOrVisibilityResume);
+      window.removeEventListener("pageshow", handleNetworkOrVisibilityResume);
+      window.removeEventListener("focus", handleNetworkOrVisibilityResume);
       document.removeEventListener("visibilitychange", handleNetworkOrVisibilityResume);
     };
-  }, [chatState, startMatching]);
+  }, [connectToRoom, startMatching]);
 
   useEffect(() => {
     return () => {
