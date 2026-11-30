@@ -25,6 +25,8 @@ export type WebSocketClientMessage =
   | { type: "typing_stop" }
   | { type: "skip" }
   | { type: "leave" }
+  | { type: "client_background" }
+  | { type: "client_foreground" }
   | { type: "client_unload" }
   | { type: "ping" };
 
@@ -36,7 +38,7 @@ export type WebSocketServerMessage =
   | { type: "chat_ready"; matchId: string; userId: string }
   | { type: "room_history"; messages: RoomHistoryMessage[] }
   | { type: "partner_connected"; message: string }
-  | { type: "partner_status"; status: "away" | "online" }
+  | { type: "partner_status"; status: "away" | "online" | "reconnecting"; disconnectSeconds?: number }
   | { type: "inactivity_warning"; remainingSeconds: number }
   | { type: "message"; id: string; clientMsgId?: string; senderId: string; text: string; timestamp: number; replyTo?: MessageReplyInfo }
   | { type: "message_ack"; clientMsgId: string; id: string; timestamp: number }

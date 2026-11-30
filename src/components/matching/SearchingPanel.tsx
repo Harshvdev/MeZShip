@@ -13,6 +13,7 @@ interface SearchingPanelProps {
   isPartnerSkipped?: boolean;
   isSearchTimedOut?: boolean;
   endReason?: "skip" | "leave" | "disconnect" | "inactivity" | null;
+  disconnectNotice?: string | null;
 }
 
 const QUICK_RADIUS_KM = [1, 5, 10, 25, 50];
@@ -27,6 +28,7 @@ export function SearchingPanel({
   isPartnerSkipped = false,
   isSearchTimedOut = false,
   endReason = null,
+  disconnectNotice = null,
 }: SearchingPanelProps) {
   const [searchSeconds, setSearchSeconds] = useState(0);
 
@@ -57,6 +59,12 @@ export function SearchingPanel({
       <div className="surface-card-wash rounded-2xl p-4 sm:p-6 flex flex-col items-center justify-between text-center max-w-md w-full mx-auto lg:max-w-none overflow-hidden min-h-0">
         {mode === "searching" ? (
           <>
+            {disconnectNotice && (
+              <div className="w-full px-3 py-2 rounded-xl bg-alert/10 border border-alert/25 flex items-center justify-center gap-2 text-[11px] sm:text-xs font-mono text-alert shrink-0 animate-fade-in">
+                <span className="w-1.5 h-1.5 rounded-full bg-alert shrink-0" />
+                <span className="truncate">{disconnectNotice}</span>
+              </div>
+            )}
             {/* Concentric Radar Graphic (4 rings matching Image 3) */}
             <div className="relative w-44 h-44 sm:w-56 sm:h-56 lg:w-64 lg:h-64 flex items-center justify-center my-auto shrink-0">
               <svg viewBox="0 0 260 260" className="w-full h-full overflow-visible">

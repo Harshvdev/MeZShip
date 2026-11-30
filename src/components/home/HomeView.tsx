@@ -70,6 +70,8 @@ export function HomeView() {
     isPartnerTyping,
     isReconnecting,
     isPartnerAway,
+    partnerDisconnectSeconds,
+    disconnectNotice,
     isSearchTimedOut,
     inactivityWarningSeconds,
     setOnlineCount,
@@ -284,6 +286,12 @@ export function HomeView() {
   const isSearching = chatState === "SEARCHING";
   const showWorkspace = isInWorkspace || isSearching || chatState === "PARTNER_SKIPPED";
 
+  useEffect(() => {
+    if (chatState === "MATCHED") {
+      setIsInWorkspace(true);
+    }
+  }, [chatState]);
+
   // Keyboard Shortcuts (Esc to Start / Skip / Cancel, Enter to Start when idle)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -369,6 +377,7 @@ export function HomeView() {
                 isPartnerTyping={isPartnerTyping}
                 isReconnecting={isReconnecting}
                 isPartnerAway={isPartnerAway}
+                partnerDisconnectSeconds={partnerDisconnectSeconds}
                 inactivityWarningSeconds={inactivityWarningSeconds}
                 onTypingChange={sendTyping}
                 onToggleReaction={toggleReaction}
@@ -392,6 +401,7 @@ export function HomeView() {
             isPartnerSkipped={chatState === "PARTNER_SKIPPED"}
             isSearchTimedOut={isSearchTimedOut}
             endReason={partnerLeaveReason}
+            disconnectNotice={disconnectNotice}
           />
         ) : (
           /* IDLE / LANDING VIEW */

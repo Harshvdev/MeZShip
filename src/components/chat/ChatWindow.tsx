@@ -28,6 +28,7 @@ interface ChatWindowProps {
   isPartnerTyping?: boolean;
   isReconnecting?: boolean;
   isPartnerAway?: boolean;
+  partnerDisconnectSeconds?: number | null;
   inactivityWarningSeconds?: number | null;
   onTypingChange?: (isTyping: boolean) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
@@ -47,6 +48,7 @@ export function ChatWindow({
   isPartnerTyping = false,
   isReconnecting = false,
   isPartnerAway = false,
+  partnerDisconnectSeconds = null,
   inactivityWarningSeconds = null,
   onTypingChange,
   onToggleReaction,
@@ -233,20 +235,28 @@ export function ChatWindow({
             <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-ash leading-tight mt-0.5 whitespace-nowrap overflow-hidden">
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isPartnerLeft || isReconnecting
+                  isPartnerLeft || isReconnecting || partnerDisconnectSeconds !== null
                     ? "bg-alert"
                     : isPartnerAway
                     ? "bg-amber-400"
                     : "bg-signal"
-                } ${isReconnecting || (isPartnerAway && !isPartnerLeft) ? "animate-pulse" : ""}`}
+                } ${
+                  isReconnecting ||
+                  (partnerDisconnectSeconds !== null && !isPartnerLeft) ||
+                  (isPartnerAway && !isPartnerLeft)
+                    ? "animate-pulse"
+                    : ""
+                }`}
               />
               <span>
                 {isPartnerLeft
                   ? "Disconnected"
                   : isReconnecting
                   ? "Reconnecting..."
+                  : partnerDisconnectSeconds !== null
+                  ? `Disconnecting · ${partnerDisconnectSeconds}s`
                   : isPartnerAway
-                  ? "Away · Waiting..."
+                  ? "Away · In background"
                   : "Online"}
               </span>
               <span className="lg:hidden text-ash/75 truncate">
@@ -330,6 +340,19 @@ export function ChatWindow({
           </div>
         </div>
       </div>
+
+      {/* Partner Disconnect Grace Countdown Banner */}
+      {partnerDisconnectSeconds !== null && !isPartnerLeft && (
+        <div className="px-4 py-2 bg-alert/10 border-b border-alert/25 flex items-center justify-between gap-2 text-xs font-mono text-alert animate-fade-in">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-alert animate-pulse shrink-0" />
+            <span className="truncate">
+              Partner disconnected · Waiting {partnerDisconnectSeconds}s before ending chat
+            </span>
+          </div>
+          <span className="tabular-nums font-semibold shrink-0">{partnerDisconnectSeconds}s</span>
+        </div>
+      )}
 
       {/* Inactivity Timeout Countdown Banner */}
       {inactivityWarningSeconds !== null && inactivityWarningSeconds > 0 && !isPartnerLeft && (

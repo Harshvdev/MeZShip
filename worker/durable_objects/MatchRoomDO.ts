@@ -14,6 +14,7 @@ interface MatchContext {
   createdAt: number;
   lastActivityAt?: number;
   userLastSeen?: Record<string, number>;
+  backgroundedUsers?: Record<string, boolean>;
   inactivityWarned?: boolean;
   endedAt: number | null;
   endReason?: EndReason;
@@ -42,10 +43,10 @@ interface RoomHistoryItem {
   reactions?: Record<string, string[]>;
 }
 
-// Grace period before treating a mobile background/network drop as a permanent disconnect (25 seconds)
-const DISCONNECT_GRACE_MS = 25_000;
-// Treat a connected socket with no heartbeat/traffic for 28s as dead (e.g. internet turned off without TCP FIN)
-const STALE_HEARTBEAT_MS = 28_000;
+// Grace period before disconnecting after closing browser or foreground internet drop (12 seconds)
+const DISCONNECT_GRACE_MS = 12_000;
+// Treat a foregrounded socket with no heartbeat/traffic for 10s as lost internet and start the 12s countdown
+const STALE_HEARTBEAT_MS = 10_000;
 // Automatically warn at 2m30s and close chat after 3m00s of no messages, reactions, or typing
 const INACTIVITY_WARNING_MS = 150_000;
 const INACTIVITY_TIMEOUT_MS = 180_000;
@@ -158,8 +159,9 @@ export class MatchRoomDO extends DurableObject<Env> {
 
     const deadlines: number[] = Object.values(grace);
     const lastSeenMap = matchCtx.userLastSeen || {};
+    const bgMap = matchCtx.backgroundedUsers || {};
     for (const uid of [matchCtx.userA, matchCtx.userB]) {
-      if (uid && !(uid in grace)) {
+      if (uid && !(uid in grace) && !bgMap[uid]) {
         const seenAt = lastSeenMap[uid] || matchCtx.createdAt;
         deadlines.push(seenAt + STALE_HEARTBEAT_MS);
       }
@@ -174,6 +176,52 @@ export class MatchRoomDO extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Math.min(...deadlines));
   }
 
+  private notifyPartnerStatus(
+    userId: string,
+    status: "away" | "online" | "reconnecting",
+    disconnectSeconds?: number,
+    excludeWs?: WebSocket
+  ) {
+    const payload = JSON.stringify({
+      type: "partner_status",
+      status,
+      ...(typeof disconnectSeconds === "number" ? { disconnectSeconds } : {}),
+    });
+    for (const socket of this.ctx.getWebSockets()) {
+      if ((excludeWs && socket === excludeWs) || socket.readyState !== 1) continue;
+      const att = socket.deserializeAttachment() as SocketAttachment | null;
+      if (att?.userId && att.userId !== userId) {
+        try {
+          socket.send(payload);
+        } catch {}
+      }
+    }
+  }
+
+  private async startUserDisconnectGrace(
+    userId: string,
+    graceOverride?: Record<string, number>,
+    excludeWs?: WebSocket
+  ): Promise<void> {
+    const matchCtx = await this.getMatchContext();
+    if (!matchCtx || matchCtx.endedAt !== null) return;
+
+    if (matchCtx.backgroundedUsers?.[userId]) {
+      matchCtx.backgroundedUsers = { ...matchCtx.backgroundedUsers, [userId]: false };
+      this.matchContext = matchCtx;
+      await this.ctx.storage.put("matchContext", matchCtx);
+    }
+
+    const grace = graceOverride ? { ...graceOverride } : await this.getDisconnectGrace();
+    if (!(userId in grace)) {
+      grace[userId] = Date.now() + DISCONNECT_GRACE_MS;
+    }
+    await this.syncRoomAlarm(grace);
+
+    const remainingSeconds = Math.max(1, Math.ceil((grace[userId] - Date.now()) / 1000));
+    this.notifyPartnerStatus(userId, "reconnecting", remainingSeconds, excludeWs);
+  }
+
   private async recordUserHeartbeat(userId: string): Promise<void> {
     if (!userId) return;
     const matchCtx = await this.getMatchContext();
@@ -182,15 +230,23 @@ export class MatchRoomDO extends DurableObject<Env> {
     const now = Date.now();
     const lastSeenMap = matchCtx.userLastSeen || {};
     const prevSeen = lastSeenMap[userId] || 0;
-    if (now - prevSeen < 8_000) return;
+    const wasBackgrounded = Boolean(matchCtx.backgroundedUsers?.[userId]);
+    if (!wasBackgrounded && now - prevSeen < 3_500) return;
 
     matchCtx.userLastSeen = {
       ...lastSeenMap,
       [userId]: now,
     };
+    if (wasBackgrounded) {
+      matchCtx.backgroundedUsers = { ...(matchCtx.backgroundedUsers || {}), [userId]: false };
+    }
     this.matchContext = matchCtx;
     await this.ctx.storage.put("matchContext", matchCtx);
+    await this.clearUserGrace(userId);
     await this.syncRoomAlarm();
+    if (wasBackgrounded) {
+      this.notifyPartnerStatus(userId, "online");
+    }
   }
 
   private async touchActivity(forceImmediate = false, userId?: string): Promise<void> {
@@ -199,7 +255,8 @@ export class MatchRoomDO extends DurableObject<Env> {
 
     const now = Date.now();
     const prevActivity = matchCtx.lastActivityAt || matchCtx.createdAt;
-    if (!forceImmediate && !matchCtx.inactivityWarned && now - prevActivity < 10_000) {
+    const wasBackgrounded = Boolean(userId && matchCtx.backgroundedUsers?.[userId]);
+    if (!forceImmediate && !matchCtx.inactivityWarned && !wasBackgrounded && now - prevActivity < 10_000) {
       return;
     }
 
@@ -210,10 +267,16 @@ export class MatchRoomDO extends DurableObject<Env> {
         ...(matchCtx.userLastSeen || {}),
         [userId]: now,
       };
+      if (wasBackgrounded) {
+        matchCtx.backgroundedUsers = { ...(matchCtx.backgroundedUsers || {}), [userId]: false };
+      }
     }
     this.matchContext = matchCtx;
     await this.ctx.storage.put("matchContext", matchCtx);
     await this.syncRoomAlarm();
+    if (userId && wasBackgrounded) {
+      this.notifyPartnerStatus(userId, "online");
+    }
   }
 
   private async clearUserGrace(userId: string): Promise<void> {
@@ -305,6 +368,9 @@ export class MatchRoomDO extends DurableObject<Env> {
         return new Response("Unauthorized: Match room is full (maximum 2 participants)", { status: 403 });
       } else if (matchCtx.endedAt === null) {
         matchCtx.userLastSeen = { ...(matchCtx.userLastSeen || {}), [userId]: now };
+        if (matchCtx.backgroundedUsers?.[userId]) {
+          matchCtx.backgroundedUsers = { ...matchCtx.backgroundedUsers, [userId]: false };
+        }
         this.matchContext = matchCtx;
         this.ctx.waitUntil(this.ctx.storage.put("matchContext", matchCtx));
       }
@@ -364,11 +430,12 @@ export class MatchRoomDO extends DurableObject<Env> {
       server.serializeAttachment(attachment);
       this.ctx.acceptWebSocket(server, [userId, socketId]);
 
-      // Read buffered messages, recent acks, and active session history in parallel
-      const [buffered, allRecentAcks, roomHistory] = await Promise.all([
+      // Read buffered messages, recent acks, active session history, and partner grace in parallel
+      const [buffered, allRecentAcks, roomHistory, currentGrace] = await Promise.all([
         this.getPendingMessages(),
         this.getRecentAcks(),
         this.getRoomHistory(),
+        this.getDisconnectGrace(),
       ]);
       const forThisUser: PendingMessage[] = [];
       const remaining: PendingMessage[] = [];
@@ -432,11 +499,30 @@ export class MatchRoomDO extends DurableObject<Env> {
               if (att?.userId) uniqueUserIds.add(att.userId);
             }
           }
-          if (uniqueUserIds.size >= 2) {
+
+          // Always let the other participant know this user is online again
+          this.notifyPartnerStatus(userId, "online");
+
+          const otherUserId = userId === matchCtx.userA ? matchCtx.userB : matchCtx.userA;
+          if (otherUserId && otherUserId in currentGrace) {
+            const remSecs = Math.max(1, Math.ceil((currentGrace[otherUserId] - Date.now()) / 1000));
+            server.send(
+              JSON.stringify({
+                type: "partner_status",
+                status: "reconnecting",
+                disconnectSeconds: remSecs,
+              })
+            );
+          } else if (otherUserId && matchCtx.backgroundedUsers?.[otherUserId]) {
+            server.send(JSON.stringify({ type: "partner_status", status: "away" }));
+          } else if (uniqueUserIds.size >= 2) {
+            server.send(JSON.stringify({ type: "partner_status", status: "online" }));
             this.broadcast({
-              type: "partner_status",
-              status: "online",
+              type: "partner_connected",
+              message: "You are now chatting! Say hello.",
             });
+          } else if (otherUserId) {
+            // Partner connected first or is active
             this.broadcast({
               type: "partner_connected",
               message: "You are now chatting! Say hello.",
@@ -517,7 +603,7 @@ export class MatchRoomDO extends DurableObject<Env> {
           return new Response(JSON.stringify({ success: false, error: "Unauthorized" }), { status: 403 });
         }
 
-        // If user closed one of several active devices/tabs, keep the chat alive for their other open device(s)
+        // Handle browser refresh/tab close: keep alive if another device is open, otherwise start 12s grace countdown
         if (body.reason === "unload" && body.initiatorId) {
           const userSockets = this.ctx.getWebSockets(body.initiatorId);
           const hasOtherDeviceOpen = userSockets.some((s) => {
@@ -528,18 +614,24 @@ export class MatchRoomDO extends DurableObject<Env> {
             return Boolean(body.clientId && att.clientId !== body.clientId);
           });
 
-          if (hasOtherDeviceOpen) {
-            for (const s of userSockets) {
-              const att = s.deserializeAttachment() as SocketAttachment | null;
-              if (body.clientId && att?.clientId === body.clientId) {
-                try {
-                  s.serializeAttachment(null);
-                  s.close(1000, "Tab closed");
-                } catch {}
-              }
+          for (const s of userSockets) {
+            const att = s.deserializeAttachment() as SocketAttachment | null;
+            if (!body.clientId || att?.clientId === body.clientId) {
+              try {
+                s.serializeAttachment(null);
+                s.close(1000, "Tab closed");
+              } catch {}
             }
+          }
+
+          if (hasOtherDeviceOpen) {
             return new Response(JSON.stringify({ success: true, multiDeviceKeptAlive: true }));
           }
+
+          if (matchCtx.endedAt === null) {
+            await this.startUserDisconnectGrace(body.initiatorId);
+          }
+          return new Response(JSON.stringify({ success: true, graceStarted: true }));
         }
 
         if (!matchCtx.endedAt) {
@@ -606,11 +698,18 @@ export class MatchRoomDO extends DurableObject<Env> {
     }
 
     const lastSeenMap = matchCtx.userLastSeen || {};
+    const bgMap = matchCtx.backgroundedUsers || {};
     for (const uid of [matchCtx.userA, matchCtx.userB]) {
-      if (uid && !(uid in remainingGrace)) {
+      if (uid && !(uid in remainingGrace) && !bgMap[uid]) {
         const seenAt = lastSeenMap[uid] || matchCtx.createdAt;
         if (now >= seenAt + STALE_HEARTBEAT_MS) {
-          await this.endSessionForDisconnect(uid);
+          for (const s of this.ctx.getWebSockets(uid)) {
+            try {
+              s.serializeAttachment(null);
+              s.close(1000, "Heartbeat lost");
+            } catch {}
+          }
+          await this.startUserDisconnectGrace(uid, remainingGrace);
           return;
         }
       }
@@ -868,14 +967,30 @@ export class MatchRoomDO extends DurableObject<Env> {
         await this.handleSkip(ws, senderId, "skip");
       } else if (data.type === "leave") {
         await this.handleSkip(ws, senderId, "leave");
+      } else if (data.type === "client_background") {
+        matchCtx.backgroundedUsers = { ...(matchCtx.backgroundedUsers || {}), [senderId]: true };
+        this.matchContext = matchCtx;
+        await this.ctx.storage.put("matchContext", matchCtx);
+        await this.clearUserGrace(senderId);
+        await this.syncRoomAlarm();
+        this.notifyPartnerStatus(senderId, "away", undefined, ws);
+      } else if (data.type === "client_foreground") {
+        const now = Date.now();
+        matchCtx.backgroundedUsers = { ...(matchCtx.backgroundedUsers || {}), [senderId]: false };
+        matchCtx.userLastSeen = { ...(matchCtx.userLastSeen || {}), [senderId]: now };
+        this.matchContext = matchCtx;
+        await this.ctx.storage.put("matchContext", matchCtx);
+        await this.clearUserGrace(senderId);
+        await this.syncRoomAlarm();
+        this.notifyPartnerStatus(senderId, "online", undefined, ws);
       } else if (data.type === "client_unload") {
-        if (this.hasOpenSocketForUser(senderId, ws)) {
-          try {
-            ws.serializeAttachment(null);
-            ws.close(1000, "Tab closed");
-          } catch {}
-        } else {
-          await this.handleSkip(ws, senderId, "disconnect");
+        const hasOther = this.hasOpenSocketForUser(senderId, ws);
+        try {
+          ws.serializeAttachment(null);
+          ws.close(1000, "Tab closed");
+        } catch {}
+        if (!hasOther) {
+          await this.startUserDisconnectGrace(senderId, undefined, ws);
         }
       }
     } catch (err) {
@@ -904,22 +1019,14 @@ export class MatchRoomDO extends DurableObject<Env> {
       return;
     }
 
-    // Hold the room open during DISCONNECT_GRACE_MS so mobile users pressing Home / switching apps can resume seamlessly
-    const grace = await this.getDisconnectGrace();
-    grace[userId] = Date.now() + DISCONNECT_GRACE_MS;
-    await this.syncRoomAlarm(grace);
-
-    // Let the other participant know partner is temporarily away/reconnecting
-    const awayPayload = JSON.stringify({ type: "partner_status", status: "away" });
-    for (const socket of this.ctx.getWebSockets()) {
-      if (socket === ws || socket.readyState !== 1) continue;
-      const att = socket.deserializeAttachment() as SocketAttachment | null;
-      if (att?.userId && att.userId !== userId) {
-        try {
-          socket.send(awayPayload);
-        } catch {}
-      }
+    // Users keeping the browser open in Recents stay connected without starting the 12s countdown
+    if (matchCtx.backgroundedUsers?.[userId]) {
+      this.notifyPartnerStatus(userId, "away", undefined, ws);
+      return;
     }
+
+    // Sudden foreground drop / browser closed without unload beacon -> start 12s disconnect countdown
+    await this.startUserDisconnectGrace(userId, undefined, ws);
   }
 
   private async endSessionForInactivity() {
