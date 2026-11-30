@@ -846,13 +846,12 @@ export function useChatSocket(
       const excludeIds = Array.from(sessionReportedUsersRef.current).filter(Boolean);
       const excludeParam = excludeIds.length > 0 ? `&excludeUserIds=${encodeURIComponent(excludeIds.join(","))}` : "";
       const resumeParam = isResumeQueue ? "&resumeQueue=1" : "";
-      const queuedAtParam = `&queuedAt=${searchStartedAtRef.current}`;
 
       const wsUrl = `${getWsBaseUrl("/ws/queue")}?userId=${encodeURIComponent(
         userId
       )}&displayName=${encodeURIComponent(
         displayName || "Anonymous"
-      )}&lat=${latToSend}&lng=${lngToSend}&radius=${radius}&token=${encodeURIComponent(token || "")}${excludeParam}${resumeParam}${queuedAtParam}`;
+      )}&lat=${latToSend}&lng=${lngToSend}&radius=${radius}&token=${encodeURIComponent(token || "")}${excludeParam}${resumeParam}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;

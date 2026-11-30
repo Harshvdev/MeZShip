@@ -19,6 +19,8 @@ export class CampusMatcherDO extends DurableObject<Env> {
   private persistentBlocks: Set<string> = new Set(); // persistent blocks stored in DO storage
   private matchHistory: Map<string, Map<string, number>> = new Map(); // userId -> (partnerId -> timestamp)
   private pendingMatches: Map<string, { matchId: string; payload: string; expiresAt: number }> = new Map();
+  private queueStartTimes: Map<string, number> = new Map(); // server-clock queue start time per user
+  private matchingChain: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -152,13 +154,17 @@ export class CampusMatcherDO extends DurableObject<Env> {
   }
 
   private async syncQueueAlarm(): Promise<void> {
-    const waitingEntries = this.getWaitingEntries();
-    if (waitingEntries.length === 0) {
-      await this.ctx.storage.deleteAlarm();
-      return;
+    try {
+      const waitingEntries = this.getWaitingEntries();
+      if (waitingEntries.length === 0) {
+        await this.ctx.storage.deleteAlarm();
+        return;
+      }
+      const earliestQueuedAt = Math.min(...waitingEntries.map((e) => e.user.queuedAt));
+      await this.ctx.storage.setAlarm(earliestQueuedAt + SEARCH_TIMEOUT_MS);
+    } catch (err) {
+      console.error("syncQueueAlarm error:", err);
     }
-    const earliestQueuedAt = Math.min(...waitingEntries.map((e) => e.user.queuedAt));
-    await this.ctx.storage.setAlarm(earliestQueuedAt + SEARCH_TIMEOUT_MS);
   }
 
   async alarm() {
@@ -166,6 +172,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
     const waitingEntries = this.getWaitingEntries();
     for (const entry of waitingEntries) {
       if (now - entry.user.queuedAt >= SEARCH_TIMEOUT_MS) {
+        this.queueStartTimes.delete(entry.user.userId);
         try {
           entry.ws.serializeAttachment(null);
           if (entry.ws.readyState === 1) {
@@ -178,6 +185,11 @@ export class CampusMatcherDO extends DurableObject<Env> {
           }
           entry.ws.close(1000, "Search timeout");
         } catch {}
+      }
+    }
+    for (const [uid, ts] of this.queueStartTimes.entries()) {
+      if (now - ts >= SEARCH_TIMEOUT_MS * 2) {
+        this.queueStartTimes.delete(uid);
       }
     }
     await this.syncQueueAlarm();
@@ -202,12 +214,6 @@ export class CampusMatcherDO extends DurableObject<Env> {
       const rawExclude = url.searchParams.get("excludeUserIds") || "";
       const excludeUserIds = rawExclude ? rawExclude.split(",").map((id) => id.trim()).filter(Boolean) : [];
       const isResumeQueue = url.searchParams.get("resumeQueue") === "1";
-      const rawQueuedAt = parseInt(url.searchParams.get("queuedAt") || "", 10);
-      const now = Date.now();
-      const queuedAt =
-        isResumeQueue && Number.isFinite(rawQueuedAt) && rawQueuedAt > 0 && rawQueuedAt <= now
-          ? rawQueuedAt
-          : now;
 
       if (!userId) {
         return new Response("Missing userId", { status: 400 });
@@ -227,13 +233,24 @@ export class CampusMatcherDO extends DurableObject<Env> {
       }
 
       // Close and detach any existing queue WebSockets for this user to enforce 1 active socket per user
+      // Preserve earliest server-recorded queuedAt across mobile background resume reconnects
+      let previousQueuedAt: number | null = this.queueStartTimes.get(userId) ?? null;
       const existingSockets = this.ctx.getWebSockets(userId);
       for (const existingWs of existingSockets) {
         try {
+          const prevAtt = existingWs.deserializeAttachment() as WaitingUser | null;
+          if (prevAtt?.queuedAt && (!previousQueuedAt || prevAtt.queuedAt < previousQueuedAt)) {
+            previousQueuedAt = prevAtt.queuedAt;
+          }
           existingWs.serializeAttachment(null);
           existingWs.close(1000, "Replaced by newer queue connection");
         } catch {}
       }
+
+      const now = Date.now();
+      const queuedAt =
+        isResumeQueue && previousQueuedAt && previousQueuedAt <= now ? previousQueuedAt : now;
+      this.queueStartTimes.set(userId, queuedAt);
 
       const waitingUser: WaitingUser = {
         userId,
@@ -281,6 +298,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
           }
 
           if (Date.now() - waitingUser.queuedAt >= SEARCH_TIMEOUT_MS) {
+            this.queueStartTimes.delete(userId);
             try {
               server.serializeAttachment(null);
               if (server.readyState === 1) {
@@ -305,13 +323,13 @@ export class CampusMatcherDO extends DurableObject<Env> {
               onlineCount: otherOnline,
             })
           );
-          await this.syncQueueAlarm();
           await this.syncUserBlocksFromDb(userId);
           // Verify socket is still active and waiting before matching (guard against concurrent match during await)
           const current = server.deserializeAttachment() as WaitingUser | null;
           if (current && current.userId === userId) {
             await this.tryMatch(userId);
           }
+          await this.syncQueueAlarm();
         } catch (e) {
           console.error("Match error in queueMicrotask:", e);
         }
@@ -426,6 +444,10 @@ export class CampusMatcherDO extends DurableObject<Env> {
       }
 
       if (data.type === "leave_queue") {
+        const current = ws.deserializeAttachment() as WaitingUser | null;
+        if (current?.userId) {
+          this.queueStartTimes.delete(current.userId);
+        }
         try {
           ws.serializeAttachment(null);
           ws.send(JSON.stringify({ type: "queue_left" }));
@@ -470,7 +492,13 @@ export class CampusMatcherDO extends DurableObject<Env> {
     );
   }
 
-  private async tryMatch(candidateId: string) {
+  private tryMatch(candidateId: string): Promise<void> {
+    const run = this.matchingChain.then(() => this.tryMatchSerialized(candidateId));
+    this.matchingChain = run.catch(() => {});
+    return run;
+  }
+
+  private async tryMatchSerialized(candidateId: string) {
     const waitingEntries = this.getWaitingEntries();
     const candidateEntry = waitingEntries.find((e) => e.user.userId === candidateId);
     if (!candidateEntry) return;
@@ -582,26 +610,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
     // MATCH FOUND!
     const matchId = `match_${crypto.randomUUID()}`;
 
-    // Pre-initialize MatchRoomDO atomically with both participants before sending match_found
-    try {
-      const roomId = this.env.MATCH_ROOM.idFromName(matchId);
-      const room = this.env.MATCH_ROOM.get(roomId);
-      await room.fetch(
-        new Request("https://internal/init_match", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            matchId,
-            userA: candidateId,
-            userB: best.otherId,
-          }),
-        })
-      );
-    } catch (err) {
-      console.error("Failed to pre-initialize MatchRoomDO:", err);
-    }
-
-    // Invalidate ALL queue attachments and close any duplicate sockets for BOTH users
+    // Synchronously detach BOTH matched users BEFORE awaiting /init_match so no concurrent call can double-match
     const allSocketsA = this.ctx.getWebSockets(candidateId);
     for (const ws of allSocketsA) {
       try {
@@ -622,8 +631,31 @@ export class CampusMatcherDO extends DurableObject<Env> {
       } catch {}
     }
 
+    this.queueStartTimes.delete(candidateId);
+    this.queueStartTimes.delete(best.otherId);
+
     // Record interaction timestamp for circular tie-breaker memory
     this.recordMatch(candidateId, best.otherId);
+
+    // Pre-initialize MatchRoomDO atomically with both participants before sending match_found
+    try {
+      const roomId = this.env.MATCH_ROOM.idFromName(matchId);
+      const room = this.env.MATCH_ROOM.get(roomId);
+      await room.fetch(
+        new Request("https://internal/init_match", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            matchId,
+            userA: candidateId,
+            userB: best.otherId,
+          }),
+        })
+      );
+    } catch (err) {
+      console.error("Failed to pre-initialize MatchRoomDO:", err);
+    }
+
     await this.syncQueueAlarm();
 
     const calculatedDistance = Math.round(best.distance);
