@@ -68,6 +68,7 @@ export function HomeView() {
     partnerLeaveReason,
     onlineCount,
     isPartnerTyping,
+    isReconnecting,
     setOnlineCount,
     startMatching,
     sendMessage,
@@ -319,6 +320,7 @@ export function HomeView() {
                 currentUserDisplayName={profile?.display_name}
                 partnerLeaveReason={partnerLeaveReason}
                 isPartnerTyping={isPartnerTyping}
+                isReconnecting={isReconnecting}
                 onTypingChange={sendTyping}
                 onToggleReaction={toggleReaction}
                 onSendMessage={sendMessage}

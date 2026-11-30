@@ -13,6 +13,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
   private blockPairs: Set<string> = new Set(); // in-memory active blocks & session report exclusions ("blocker:blocked")
   private persistentBlocks: Set<string> = new Set(); // persistent blocks stored in DO storage
   private matchHistory: Map<string, Map<string, number>> = new Map(); // userId -> (partnerId -> timestamp)
+  private pendingMatches: Map<string, { matchId: string; payload: string; expiresAt: number }> = new Map();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -163,6 +164,7 @@ export class CampusMatcherDO extends DurableObject<Env> {
       const maxRadiusMeters = Number.isFinite(parsedRadius) && parsedRadius > 0 ? parsedRadius : 5000;
       const rawExclude = url.searchParams.get("excludeUserIds") || "";
       const excludeUserIds = rawExclude ? rawExclude.split(",").map((id) => id.trim()).filter(Boolean) : [];
+      const isResumeQueue = url.searchParams.get("resumeQueue") === "1";
 
       if (!userId) {
         return new Response("Missing userId", { status: 400 });
@@ -214,6 +216,27 @@ export class CampusMatcherDO extends DurableObject<Env> {
       // Deliver queue welcome and attempt matching on the next microtask after 101 handshake completes
       queueMicrotask(async () => {
         try {
+          // If this was an automatic background-resume reconnect, check if a match_found was missed while suspended
+          const pending = this.pendingMatches.get(userId);
+          if (pending) {
+            this.pendingMatches.delete(userId);
+            if (isResumeQueue && pending.expiresAt > Date.now()) {
+              try {
+                const roomId = this.env.MATCH_ROOM.idFromName(pending.matchId);
+                const room = this.env.MATCH_ROOM.get(roomId);
+                const statusRes = await room.fetch(new Request("https://internal/status"));
+                if (statusRes.ok) {
+                  const statusData = (await statusRes.json()) as { active?: boolean };
+                  if (statusData.active && server.readyState === 1) {
+                    server.serializeAttachment(null);
+                    server.send(pending.payload);
+                    return;
+                  }
+                }
+              } catch {}
+            }
+          }
+
           server.send(
             JSON.stringify({
               type: "queue_joined",
@@ -563,6 +586,16 @@ export class CampusMatcherDO extends DurableObject<Env> {
         displayName: candidateEntry.user.displayName,
       },
     });
+
+    // Save short-lived recovery copy in case either browser's queue socket was suspended in Recents
+    const pendingExpiry = Date.now() + 90_000;
+    this.pendingMatches.set(candidateId, { matchId, payload: matchPayloadA, expiresAt: pendingExpiry });
+    this.pendingMatches.set(best.otherId, { matchId, payload: matchPayloadB, expiresAt: pendingExpiry });
+    for (const [uid, entry] of this.pendingMatches.entries()) {
+      if (entry.expiresAt < Date.now()) {
+        this.pendingMatches.delete(uid);
+      }
+    }
 
     const notify = () => {
       try {

@@ -76,6 +76,7 @@ export function useChatSocket(
   const [queueCount, setQueueCount] = useState<number>(0);
   const [onlineCount, setOnlineCount] = useState<number>(0);
   const [isPartnerTyping, setIsPartnerTyping] = useState<boolean>(false);
+  const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const currentRadiusRef = useRef<number>(5000);
@@ -87,6 +88,7 @@ export function useChatSocket(
   const autoReconnectTimerRef = useRef<any>(null);
   const roomResumeTimerRef = useRef<any>(null);
   const roomReconnectAttemptsRef = useRef<number>(0);
+  const handshakeRejectCountRef = useRef<number>(0);
   const isManualReconnectingRef = useRef<boolean>(false);
   const pingIntervalRef = useRef<any>(null);
   const watchdogIntervalRef = useRef<any>(null);
@@ -96,6 +98,8 @@ export function useChatSocket(
   const isClientTypingRef = useRef<boolean>(false);
   const lastTypingSentRef = useRef<number>(0);
   const pendingAcksRef = useRef<Map<string, any>>(new Map());
+  const outboundQueueRef = useRef<Array<{ clientMsgId: string; text: string; replyTo?: MessageReplyInfo }>>([]);
+  const startMatchingRef = useRef<(radius?: number, isResumeQueue?: boolean) => void>(() => {});
 
   chatStateRef.current = chatState;
   partnerLeaveReasonRef.current = partnerLeaveReason;
@@ -343,6 +347,10 @@ export function useChatSocket(
       if (!isResume) {
         setPartnerLeaveReason(null);
         roomReconnectAttemptsRef.current = 0;
+        handshakeRejectCountRef.current = 0;
+        setIsReconnecting(false);
+      } else {
+        setIsReconnecting(true);
       }
       activeMatchIdRef.current = matchId;
 
@@ -354,16 +362,37 @@ export function useChatSocket(
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
+      let didOpen = false;
+      let handledTerminalClose = false;
+
+      const markSessionEnded = (reason: "skip" | "leave" | "disconnect", msg: string) => {
+        if (handledTerminalClose) return;
+        handledTerminalClose = true;
+        outboundQueueRef.current = [];
+        setIsReconnecting(false);
+        setPartnerLeaveReason(reason);
+        setChatState("PARTNER_SKIPPED");
+        setStatusMessage(msg);
+        if (activeMatchIdRef.current) {
+          updateMatchLogEnd(activeMatchIdRef.current, reason);
+        }
+      };
 
       const scheduleRoomReconnect = () => {
         if (
+          handledTerminalClose ||
           isManualReconnectingRef.current ||
           partnerLeaveReasonRef.current ||
-          chatStateRef.current !== "MATCHED" ||
           activeMatchIdRef.current !== matchId
         ) {
           return;
         }
+        if (chatStateRef.current !== "MATCHED" && !isResume && chatStateRef.current !== "SEARCHING") {
+          return;
+        }
+
+        setIsReconnecting(true);
+
         // Wait passively while backgrounded; visibilitychange/focus/pageshow resumes immediately
         if (typeof document !== "undefined" && document.visibilityState === "hidden") {
           return;
@@ -371,9 +400,7 @@ export function useChatSocket(
         if (roomResumeTimerRef.current) return;
 
         if (roomReconnectAttemptsRef.current >= 15) {
-          setPartnerLeaveReason("disconnect");
-          setChatState("PARTNER_SKIPPED");
-          setStatusMessage("Connection lost. Please try matching again.");
+          markSessionEnded("disconnect", "Connection lost. Please try matching again.");
           return;
         }
 
@@ -383,9 +410,9 @@ export function useChatSocket(
         roomResumeTimerRef.current = setTimeout(() => {
           roomResumeTimerRef.current = null;
           if (
-            chatStateRef.current === "MATCHED" &&
             activeMatchIdRef.current === matchId &&
-            !partnerLeaveReasonRef.current
+            !partnerLeaveReasonRef.current &&
+            (chatStateRef.current === "MATCHED" || chatStateRef.current === "SEARCHING")
           ) {
             connectToRoom(matchId, true);
           }
@@ -394,8 +421,8 @@ export function useChatSocket(
 
       const connectionWatchdog = setTimeout(() => {
         if (ws.readyState !== WebSocket.OPEN) {
-          if (isResume || chatStateRef.current === "MATCHED") {
-            console.warn("Room resume timed out. Retrying room connection...");
+          if (isResume || chatStateRef.current === "MATCHED" || activeMatchIdRef.current === matchId) {
+            console.warn("Room connection timed out. Retrying room connection...");
             isManualReconnectingRef.current = true;
             closeCurrentSocket();
             isManualReconnectingRef.current = false;
@@ -403,14 +430,16 @@ export function useChatSocket(
           } else {
             console.warn("Room connection timed out. Reconnecting to queue...");
             closeCurrentSocket();
-            startMatching(currentRadiusRef.current);
+            startMatchingRef.current(currentRadiusRef.current, true);
           }
         }
       }, 8000);
 
       ws.onopen = () => {
+        didOpen = true;
         clearTimeout(connectionWatchdog);
         roomReconnectAttemptsRef.current = 0;
+        handshakeRejectCountRef.current = 0;
         if (roomResumeTimerRef.current) {
           clearTimeout(roomResumeTimerRef.current);
           roomResumeTimerRef.current = null;
@@ -427,9 +456,35 @@ export function useChatSocket(
 
           if (data.type === "chat_ready") {
             setChatState("MATCHED");
+            setIsReconnecting(false);
             setStatusMessage("Connected! Start chatting.");
             setIsPartnerTyping(false);
+
+            // Flush any messages the user sent while the socket was reconnecting
+            if (outboundQueueRef.current.length > 0 && ws.readyState === WebSocket.OPEN) {
+              const queued = [...outboundQueueRef.current];
+              outboundQueueRef.current = [];
+              for (const item of queued) {
+                try {
+                  ws.send(
+                    JSON.stringify({
+                      type: "message",
+                      text: item.text,
+                      clientMsgId: item.clientMsgId,
+                      replyTo: item.replyTo,
+                    })
+                  );
+                } catch {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.clientMsgId === item.clientMsgId ? { ...m, status: "failed" } : m
+                    )
+                  );
+                }
+              }
+            }
           } else if (data.type === "partner_connected") {
+            setIsReconnecting(false);
             setStatusMessage("Partner connected. Say hi!");
           } else if (data.type === "message") {
             setIsPartnerTyping(false);
@@ -525,25 +580,20 @@ export function useChatSocket(
               clearTimeout(roomResumeTimerRef.current);
               roomResumeTimerRef.current = null;
             }
-            setPartnerLeaveReason(data.reason || "skip");
-            setChatState("PARTNER_SKIPPED");
-            if (data.reason === "leave") {
-              setStatusMessage("Partner left the chat.");
-            } else if (data.reason === "disconnect") {
-              setStatusMessage("Partner disconnected.");
-            } else {
-              setStatusMessage("Partner skipped. Searching for next match...");
-            }
+            const reason = data.reason || "skip";
+            const msg =
+              reason === "leave"
+                ? "Partner left the chat."
+                : reason === "disconnect"
+                ? "Partner disconnected."
+                : "Partner skipped. Searching for next match...";
+            markSessionEnded(reason, msg);
 
-            if (activeMatchIdRef.current) {
-              updateMatchLogEnd(activeMatchIdRef.current, data.reason || "skip");
-            }
-
-            if (!isResume && (data.reason === "skip" || data.reason === "disconnect")) {
+            if (!isResume && (reason === "skip" || reason === "disconnect")) {
               if (autoReconnectTimerRef.current) clearTimeout(autoReconnectTimerRef.current);
               autoReconnectTimerRef.current = setTimeout(() => {
                 autoReconnectTimerRef.current = null;
-                startMatching(currentRadiusRef.current);
+                startMatchingRef.current(currentRadiusRef.current, false);
               }, 600);
             }
           }
@@ -555,38 +605,65 @@ export function useChatSocket(
       ws.onclose = () => {
         clearTimeout(connectionWatchdog);
         setIsPartnerTyping(false);
-        setMessages((prev) =>
-          prev.map((m) => (m.status === "sending" ? { ...m, status: "failed" } : m))
-        );
-        pendingAcksRef.current.forEach((t) => clearTimeout(t));
-        pendingAcksRef.current.clear();
 
-        if (isManualReconnectingRef.current || partnerLeaveReasonRef.current) {
+        // Keep queued messages in "sending" state; only fail messages that were not queued for resume
+        const queuedIds = new Set(outboundQueueRef.current.map((q) => q.clientMsgId));
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.status === "sending" && !(m.clientMsgId && queuedIds.has(m.clientMsgId))
+              ? { ...m, status: "failed" }
+              : m
+          )
+        );
+        pendingAcksRef.current.forEach((t, id) => {
+          if (!queuedIds.has(id)) {
+            clearTimeout(t);
+            pendingAcksRef.current.delete(id);
+          }
+        });
+
+        if (handledTerminalClose || isManualReconnectingRef.current || partnerLeaveReasonRef.current) {
           return;
         }
 
-        if (chatStateRef.current === "MATCHED" && activeMatchIdRef.current === matchId) {
+        // If handshake was rejected before opening (e.g. HTTP 410 from ended room), verify server reachability
+        if (!didOpen && activeMatchIdRef.current === matchId) {
+          handshakeRejectCountRef.current += 1;
+          if (handshakeRejectCountRef.current >= 2) {
+            fetch(getApiUrl("/api/stats"))
+              .then((res) => {
+                if (res.ok && activeMatchIdRef.current === matchId && !partnerLeaveReasonRef.current) {
+                  markSessionEnded("disconnect", "Session ended while disconnected.");
+                } else {
+                  scheduleRoomReconnect();
+                }
+              })
+              .catch(() => {
+                scheduleRoomReconnect();
+              });
+            return;
+          }
+        }
+
+        if (
+          activeMatchIdRef.current === matchId &&
+          (chatStateRef.current === "MATCHED" || chatStateRef.current === "SEARCHING")
+        ) {
           scheduleRoomReconnect();
-          return;
         }
       };
 
-      ws.onerror = (err) => {
+      ws.onerror = () => {
         clearTimeout(connectionWatchdog);
-        console.error("Room WS error:", err);
-        setMessages((prev) =>
-          prev.map((m) => (m.status === "sending" ? { ...m, status: "failed" } : m))
-        );
-        pendingAcksRef.current.forEach((t) => clearTimeout(t));
-        pendingAcksRef.current.clear();
-
-        if (isManualReconnectingRef.current || partnerLeaveReasonRef.current) {
+        if (handledTerminalClose || isManualReconnectingRef.current || partnerLeaveReasonRef.current) {
           return;
         }
-
-        if (chatStateRef.current === "MATCHED" && activeMatchIdRef.current === matchId) {
-          scheduleRoomReconnect();
-          return;
+        // Let onclose drive reconnect/fallback so handshake checks don't double-fire
+        if (
+          activeMatchIdRef.current === matchId &&
+          (chatStateRef.current === "MATCHED" || chatStateRef.current === "SEARCHING")
+        ) {
+          setIsReconnecting(true);
         }
       };
     },
@@ -594,7 +671,7 @@ export function useChatSocket(
   );
 
   const startMatching = useCallback(
-    (radius = 5000) => {
+    (radius = 5000, isResumeQueue = false) => {
       if (!userId || !token) {
         setStatusMessage("Authenticating session...");
         return;
@@ -629,9 +706,13 @@ export function useChatSocket(
       isManualReconnectingRef.current = false;
 
       currentRadiusRef.current = radius;
+      outboundQueueRef.current = [];
+      activeMatchIdRef.current = null;
+      setIsReconnecting(false);
       setMessages([]);
       setPartner(null);
       setCurrentMatchId(null);
+      setPartnerLeaveReason(null);
       setIsPartnerTyping(false);
       setChatState("SEARCHING");
       const radiusKm = (radius / 1000).toFixed(0);
@@ -639,12 +720,13 @@ export function useChatSocket(
 
       const excludeIds = Array.from(sessionReportedUsersRef.current).filter(Boolean);
       const excludeParam = excludeIds.length > 0 ? `&excludeUserIds=${encodeURIComponent(excludeIds.join(","))}` : "";
+      const resumeParam = isResumeQueue ? "&resumeQueue=1" : "";
 
       const wsUrl = `${getWsBaseUrl("/ws/queue")}?userId=${encodeURIComponent(
         userId
       )}&displayName=${encodeURIComponent(
         displayName || "Anonymous"
-      )}&lat=${latToSend}&lng=${lngToSend}&radius=${radius}&token=${encodeURIComponent(token || "")}${excludeParam}`;
+      )}&lat=${latToSend}&lng=${lngToSend}&radius=${radius}&token=${encodeURIComponent(token || "")}${excludeParam}${resumeParam}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -718,64 +800,61 @@ export function useChatSocket(
         }
       };
 
-      ws.onclose = (event) => {
+      ws.onclose = () => {
         if (isManualReconnectingRef.current) {
           return;
         }
-        setChatState((prev) => {
-          if (prev === "SEARCHING") {
-            setStatusMessage("Matchmaking connection dropped. Reconnecting...");
-            if (autoReconnectTimerRef.current) clearTimeout(autoReconnectTimerRef.current);
-            autoReconnectTimerRef.current = setTimeout(() => {
-              autoReconnectTimerRef.current = null;
-              startMatching(currentRadiusRef.current);
-            }, 1000);
-            return "SEARCHING";
+        if (chatStateRef.current === "SEARCHING") {
+          setStatusMessage("Matchmaking connection dropped. Reconnecting...");
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+            return;
           }
-          return prev;
-        });
+          if (autoReconnectTimerRef.current) clearTimeout(autoReconnectTimerRef.current);
+          autoReconnectTimerRef.current = setTimeout(() => {
+            autoReconnectTimerRef.current = null;
+            if (chatStateRef.current === "SEARCHING") {
+              startMatchingRef.current(currentRadiusRef.current, true);
+            }
+          }, 1000);
+        }
       };
 
       ws.onerror = () => {
         if (isManualReconnectingRef.current) {
           return;
         }
-        setChatState((prev) => {
-          if (prev === "SEARCHING") {
-            setStatusMessage("Connection interrupted. Reconnecting...");
-            if (autoReconnectTimerRef.current) clearTimeout(autoReconnectTimerRef.current);
-            autoReconnectTimerRef.current = setTimeout(() => {
-              autoReconnectTimerRef.current = null;
-              startMatching(currentRadiusRef.current);
-            }, 1200);
-            return "SEARCHING";
+        if (chatStateRef.current === "SEARCHING") {
+          setStatusMessage("Connection interrupted. Reconnecting...");
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+            return;
           }
-          setStatusMessage("Connection failed. Check worker server.");
-          return "ERROR";
-        });
+          if (autoReconnectTimerRef.current) clearTimeout(autoReconnectTimerRef.current);
+          autoReconnectTimerRef.current = setTimeout(() => {
+            autoReconnectTimerRef.current = null;
+            if (chatStateRef.current === "SEARCHING") {
+              startMatchingRef.current(currentRadiusRef.current, true);
+            }
+          }, 1200);
+          return;
+        }
+        setChatState("ERROR");
+        setStatusMessage("Connection failed. Check worker server.");
       };
     },
     [userId, displayName, token, userLat, userLng, closeCurrentSocket, connectToRoom, startHeartbeat]
   );
 
+  startMatchingRef.current = startMatching;
+
   const sendMessage = useCallback(
     (text: string, replyTo?: MessageReplyInfo) => {
       const trimmed = text.trim();
-      if (!trimmed || chatState !== "MATCHED") return;
-
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        setStatusMessage("Connection interrupted. Reconnecting...");
-        if (activeMatchIdRef.current && !partnerLeaveReasonRef.current) {
-          connectToRoom(activeMatchIdRef.current, true);
-        }
-        return;
-      }
-
-      sendTyping(false);
+      if (!trimmed || chatStateRef.current !== "MATCHED" || partnerLeaveReasonRef.current) return;
 
       const clientMsgId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const now = Date.now();
 
+      // Always append message optimistically so it appears immediately even while reconnecting
       setMessages((prev) => [
         ...prev,
         {
@@ -789,6 +868,37 @@ export function useChatSocket(
           replyTo,
         },
       ]);
+
+      const socketOpen = wsRef.current && wsRef.current.readyState === WebSocket.OPEN;
+
+      if (!socketOpen) {
+        outboundQueueRef.current.push({ clientMsgId, text: trimmed, replyTo });
+        setIsReconnecting(true);
+        setStatusMessage("Reconnecting to send message...");
+
+        const timer = setTimeout(() => {
+          outboundQueueRef.current = outboundQueueRef.current.filter((q) => q.clientMsgId !== clientMsgId);
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.clientMsgId === clientMsgId && msg.status === "sending"
+                ? { ...msg, status: "failed" }
+                : msg
+            )
+          );
+          pendingAcksRef.current.delete(clientMsgId);
+        }, 15000);
+        pendingAcksRef.current.set(clientMsgId, timer);
+
+        if (
+          activeMatchIdRef.current &&
+          (!wsRef.current || wsRef.current.readyState !== WebSocket.CONNECTING)
+        ) {
+          connectToRoom(activeMatchIdRef.current, true);
+        }
+        return;
+      }
+
+      sendTyping(false);
 
       const timer = setTimeout(() => {
         setMessages((prev) =>
@@ -815,7 +925,7 @@ export function useChatSocket(
       };
 
       try {
-        wsRef.current.send(JSON.stringify(sendPayload));
+        wsRef.current!.send(JSON.stringify(sendPayload));
       } catch (err) {
         console.error("Failed to send message:", err);
         clearTimeout(timer);
@@ -827,7 +937,7 @@ export function useChatSocket(
         );
       }
     },
-    [userId, chatState, sendTyping, connectToRoom]
+    [userId, sendTyping, connectToRoom]
   );
 
   const skip = useCallback(() => {
@@ -876,6 +986,9 @@ export function useChatSocket(
     isManualReconnectingRef.current = true;
     closeCurrentSocket();
     isManualReconnectingRef.current = false;
+    outboundQueueRef.current = [];
+    activeMatchIdRef.current = null;
+    setIsReconnecting(false);
     setChatState("IDLE");
     setMessages([]);
     setPartner(null);
@@ -1087,10 +1200,10 @@ export function useChatSocket(
           try {
             wsRef.current.send(JSON.stringify({ type: "ping" }));
           } catch {
-            startMatching(currentRadiusRef.current);
+            startMatching(currentRadiusRef.current, true);
           }
         } else {
-          startMatching(currentRadiusRef.current);
+          startMatching(currentRadiusRef.current, true);
         }
       }
     };
@@ -1124,6 +1237,7 @@ export function useChatSocket(
     queueCount,
     onlineCount,
     isPartnerTyping,
+    isReconnecting,
     setOnlineCount,
     startMatching,
     sendMessage,

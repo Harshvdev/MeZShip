@@ -248,7 +248,16 @@ export class MatchRoomDO extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // 2. Context verification endpoint for context-bound reporting
+    // 2. Active status check (used by CampusMatcherDO before replaying missed match_found)
+    if (url.pathname === "/status") {
+      const matchCtx = await this.getMatchContext();
+      return new Response(
+        JSON.stringify({ active: Boolean(matchCtx && matchCtx.endedAt === null) }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    // 3. Context verification endpoint for context-bound reporting
     if (url.pathname === "/verify_match" && request.method === "POST") {
       const body: { reporterId: string; reportedId: string } = await request.json();
       const matchCtx = await this.getMatchContext();
